@@ -1,4 +1,4 @@
-# dsh-desktop-suite
+﻿# dsh-desktop-suite
 
 自研桌面控制套件(Windows)。一个工具 `desktop_suite` 管齐窗口枚举、控件树、点击、输入、按键、滚轮、截图、启动与关闭进程。**动鼠标键盘或起程序前先问用户：在当前桌面后台做、在当前桌面接管，还是去隐藏桌面做**；不替用户默认。
 
@@ -100,3 +100,13 @@ pnpm install 会把中文路径的 link 写成 GBK 乱码、把 node_modules 里
 - 0.3.0(2026-12-18)：动鼠标键盘/起程序前先询问用户去哪个桌面；`click`/`type`/`key`/`scroll`/`launch` 未传 `mode` 也未传 `desktop` 时返回询问选项；新增常驻 guidance 注入 system prompt；工具描述与 README 同步。
 - 0.2.0(2026-12-18)：新增统一 `mode`(background 默认 / takeover)、`desktop` 隐藏桌面、`launch`/`close`/`list_desktops`；act.ps1 重写；实测零鼠标抢占后台点击/输入/滚轮/按键与隐藏桌面启动。
 - 0.1.0：初版 list_windows / tree / click / type / key / scroll / shot。
+
+## 附带工具
+
+`scripts/publish.ps1`(配 `scripts/publish.cmd` 包装器):不依赖 git push 的 GitHub 直传脚本 — 用 REST API 建仓、传文件,内容未变的文件自动跳过。本仓库自身就是用它发布的。
+
+```
+publish.cmd -Repo 用户名/仓库名 -Dir 本地目录 [-Message 说明]
+```
+
+凭据走 `GH_TOKEN` 环境变量或 git credential(与 git push 同源)。
