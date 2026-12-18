@@ -404,8 +404,99 @@ switch ($A.action) {
     @{ ok = $true; action = 'shot'; path = $targetPath; size = "${sw}x${sh}" } | ConvertTo-Json -Compress
   }
 
+  'read' {
+    $substr = [string]$A.window
+    if (-not $substr) { Out-Err 'read 需要 window 参数(标题子串)' }
+    try { $el = Get-TargetElement $substr ([string]$A.ref) } catch { Out-Err $_.Exception.Message }
+    $maxLen = if ($A.max) { [int]$A.max } else { 4000 }
+    $via = $null; $text = $null
+    if ($A.ref) {
+      # 指定了控件:先试 TextPattern(文档),再试 ValuePattern(输入框),
+      # 都没有就退 Name——provider 退化(如 winver/MessageBox 的 Pane 化控件)时 Name 是唯一可读的
+      try { $tp = $el.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern); $text = $tp.DocumentRange.GetText($maxLen); $via = 'uia.TextPattern' } catch { }
+      if ([string]::IsNullOrEmpty($text)) { try { $vp = $el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern); $text = $vp.Current.Value; $via = 'uia.ValuePattern' } catch { } }
+      if ([string]::IsNullOrEmpty($text)) { try { $text = $el.Current.Name; if (-not [string]::IsNullOrWhiteSpace($text)) { $via = 'uia.Name' } else { $text = $null } } catch { } }
+    }
+    if ([string]::IsNullOrEmpty($text)) {
+      # 没有指定控件或指定控件不可读:聚合窗口里所有带文字的控件。
+      # 先全量拉 Descendants(一次 FindAll),每个控件优先 TextPattern/ValuePattern 的正文,
+      # 都没有再退 Name——不少对话框(如 winver)的 provider 元数据是退化的(type 全是 Pane、
+      # patterns 列表为空),只有 Name 可读,所以不能按 pattern 可用性预筛。
+      $lines = New-Object System.Collections.ArrayList
+      $kids = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+      foreach ($k in $kids) {
+        $t = $null
+        try { $tp2 = $k.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern); $t = $tp2.DocumentRange.GetText($maxLen) } catch { }
+        if ([string]::IsNullOrEmpty($t)) { try { $vp2 = $k.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern); if (-not $vp2.Current.IsReadOnly) { $t = $vp2.Current.Value } } catch { } }
+        if ([string]::IsNullOrWhiteSpace($t)) { $t = $null; try { $t = $k.Current.Name } catch { } }
+        if ([string]::IsNullOrWhiteSpace($t)) { continue }
+        if ($t.Length -gt $maxLen) { $t = $t.Substring(0, $maxLen) + '…' }
+        $ty = ''; try { $ty = $k.Current.ControlType.ProgrammaticName -replace 'ControlType\.','' } catch { }
+        [void]$lines.Add("[$ty] " + ($t -replace "`r`n"," / "))
+        if ($lines.Count -ge 200) { [void]$lines.Add('…(控件太多,截断——用 ref 读单个控件)'); break }
+      }
+      if ($lines.Count -eq 0) { Out-Err '窗口里没有可读的文字控件(TextPattern/ValuePattern 都没有)——改用 shot 截图看' }
+      $text = $lines -join "`n"
+      $via = 'uia.aggregate'
+    }
+    if ($text.Length -gt $maxLen) { $text = $text.Substring(0, $maxLen) + '…' }
+    $wn = ''; try { $wn = $el.Current.Name } catch { }
+    @{ ok = $true; action = 'read'; window = $wn; ref = [string]$A.ref; via = $via; chars = $text.Length; text = $text } | ConvertTo-Json -Depth 3 -Compress
+  }
+
+  'invoke' {
+    $substr = [string]$A.window
+    if (-not $substr) { Out-Err 'invoke 需要 window 参数(标题子串)' }
+    $el = $null
+    if ($A.ref) {
+      try { $el = Get-TargetElement $substr ([string]$A.ref) } catch { Out-Err $_.Exception.Message }
+    } elseif ($A.name) {
+      # 按可见名找控件:精确匹配优先,退回包含匹配;只考虑树里第一个命中的
+      try { $root = Get-TargetElement $substr '' } catch { Out-Err $_.Exception.Message }
+      $nmL = ([string]$A.name).ToLower()
+      $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+      foreach ($k in $all) {
+        $kn = $null; try { $kn = $k.Current.Name } catch { }
+        if (-not $kn) { continue }
+        $kl = $kn.ToLower()
+        if ($kl -eq $nmL) { $el = $k; break }
+        if (-not $el -and $kl.Contains($nmL)) { $el = $k }
+      }
+      if (-not $el) { Out-Err "窗口里没找到名字含「$($A.name)」的控件——先 tree 看看有什么" }
+    } else { Out-Err 'invoke 需要 ref(tree 的控件编号)或 name(控件可见名)' }
+    # 纯 UIA 调用,不回退鼠标:没有可自动化模式就明说
+    $used = $null
+    try { $p = $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern); $p.Invoke(); $used = 'uia.Invoke' } catch { }
+    if (-not $used) { try { $p = $el.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern); $p.Toggle(); $used = 'uia.Toggle' } catch { } }
+    if (-not $used) { try { $p = $el.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern); $p.Select(); $used = 'uia.Select' } catch { } }
+    if (-not $used) {
+      try {
+        $p = $el.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+        if ($p.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded) { $p.Collapse() } else { $p.Expand() }
+        $used = 'uia.ExpandCollapse'
+      } catch { }
+    }
+    if (-not $used) { try { $p = $el.GetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern); $p.DoDefaultAction(); $used = 'uia.LegacyDefault' } catch { } }
+    if (-not $used) {
+      # 经典 Win32 控件兜底:托管 UIA 的 client-side provider 在本环境不可用(注册 NRE,Button 退化成 Pane、patterns 恒空),
+      # 但控件自己有 HWND——Button 类直接 BM_CLICK(0x00F5),由控件自己完成按下/抬起的全部语义。
+      $h = 0; try { $h = [int]$el.Current.NativeWindowHandle } catch { }
+      if ($h) {
+        $cn = ''; try { $cn = [string]$el.Current.ClassName } catch { }
+        if ($cn -match '^(Button|WindowsForms10\.BUTTON)') {
+          [void][DS.Dsk]::PostMessage($h, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+          $used = 'win32.BM_CLICK'
+        }
+      }
+    }
+    if (-not $used) { Out-Err '该控件不支持可自动化的调用模式(Invoke/Toggle/Select/ExpandCollapse/Legacy 全没有)——用 click 点它' }
+    $nm = ''; try { $nm = $el.Current.Name } catch { }
+    $ty = ''; try { $ty = $el.Current.ControlType.ProgrammaticName -replace 'ControlType\.','' } catch { }
+    @{ ok = $true; action = 'invoke'; window = [string]$A.window; name = $nm; type = $ty; via = $used } | ConvertTo-Json -Compress
+  }
+
   default {
-    Out-Err "未知动作「$($A.action)」。可用:list_windows / tree / click / type / key / scroll / shot"
+    Out-Err "未知动作「$($A.action)」。可用:list_windows / tree / read / invoke / click / type / key / scroll / shot / launch / close / list_desktops"
   }
 }
 }

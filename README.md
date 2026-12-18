@@ -31,6 +31,8 @@ background 的边界在自绘界面:Chromium/Electron/游戏对 PostMessage 与 
 | 动作 | 干什么 |
 |---|---|
 | list_windows | 枚举可见顶层窗口(hwnd / 标题 / 位置 / pid / 进程 / 是否前台 / 是否最小化);带 `desktop` 则列隐藏桌面里的窗口 |
+| read | 读窗口文字:带 `ref` 读单个控件(TextPattern → ValuePattern → Name 兜底),不带读整窗(聚合所有带文字的控件,`[类型] 文本` 每控件一行);纯读不碰鼠标键盘 |
+| invoke | 按 `ref` 或可见名 `name` 触发控件默认动作(Invoke → Toggle → Select → ExpandCollapse → Legacy,Win32 Button 类再退 BM_CLICK 窗口消息);不动鼠标但对应用有真实效果 |
 | list_desktops | 列当前 window station 的桌面名(隐藏桌面启动后会多出一个) |
 | tree | 读窗口 UIA 控件树,每个节点带 `ref` 路径(如 `2.1`)和可用 patterns;可 `query`/`depth`/`max` 收窄 |
 | click | background:`window+ref` 先走 UIA 控件模式,不行 PostMessage;或 `x,y` 屏幕坐标按落点窗口 PostMessage。takeover:`x,y` 或 `window+ref`(用最近 tree 缓存换算),真实鼠标点击 |
@@ -92,6 +94,7 @@ pnpm install 会把中文路径的 link 写成 GBK 乱码,并把 node_modules �
 
 ## 变更记录
 
+- 0.6.0(2026-12-19):新增 `read`(读窗口/控件文字,provider 退化时 Name 兜底,实测 winver 与经典 MessageBox 可读)与 `invoke`(按 ref/可见名触发默认动作;托管 UIA 的 client-side provider 在本环境不可用——注册抛 NRE、Button 全退化成 Pane patterns 恒空——所以 pattern 链失败后对 Button 类走 BM_CLICK 窗口消息兜底,实测关掉 MessageBox)。顺带修聚合 read 漏掉目标控件自身文字的问题。
 - 0.5.0(2026-12-18):三项提速。① 预编译程序集 `lib/native/DesktopSuite.dll`(`DesktopSuite.cs` + `build.ps1`),UIA `tree`、窗口枚举、隐藏桌面 `CreateProcess`、桌面枚举搬进 C#;② 隐藏桌面改为每桌面按需常驻 worker(`hidden.ps1` 的 `worker` 动作),热态 `tree` 由约 1 秒降到 1–4ms、`shot` 约 80ms,首个动作约 0.75 秒;③ 修 CLR 网络位置程序集加载失败导致回退现场编译的问题(改为字节加载,0x80131515),修 UIA 首次 C# 遍历约 1.2 秒的冷启动(启动时 PowerShell 预热 RootElement);顺带修 `list_desktops` 桌面名只显示首字母(`EnumDeskProc` Unicode 封送)与 worker stdin UTF-8 读中文乱码;版本号、清单与 README 同步。
 - 0.4.0(2026-12-18):`act.ps1` 新增 `-Worker` 常驻模式(逐行 JSON 协议、异常统一转 `{ok:false,error}` 不退出);Node 侧加 `ActWorker`(预启动、串行队列、超时重置、闲置回收、崩溃自动重启);当前桌面 list_windows/tree/click/type/key/scroll 从每次约 475ms 降到 worker 内 15–26ms;顺带修 tree 的 `count` 在嵌套函数里恒为 0;版本号、清单与 README 同步。
 - 0.4.1(2026-12-18):内存换速度——worker 默认常驻不回收(`DSH_DESKTOP_SUITE_IDLE_MS` 默认 0);`shot` 并入 act worker(当前桌面约 90ms,隐藏桌面仍走 `shot.ps1`);`list_windows` 取进程名改用 `Process.GetProcessById`。
