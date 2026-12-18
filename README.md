@@ -1,12 +1,10 @@
 # dsh-desktop-suite
 
-给 DSH 写的 Windows 桌面控制套件。就一个工具 `desktop_suite`,管齐窗口枚举、控件树、点击、输入、按键、滚轮、截图、启动与关闭进程。
-
-一条设计原则放在最前面:**凡是会动鼠标键盘、会起程序的调用,都先问用户想去哪做**——当前桌面后台、当前桌面接管,还是独立隐藏桌面。插件不替用户默认。
+给 DSH 写的 Windows 桌面控制套件。一个工具 `desktop_suite`,管齐窗口枚举、控件树、点击、输入、按键、滚轮、截图、启动与关闭进程。凡是会动鼠标键盘、会起程序的调用,插件都先问用户去哪做——当前桌面后台、当前桌面接管,还是独立隐藏桌面——不替用户默认。
 
 ## 用前先问去处(0.3.0 起)
 
-`click` / `type` / `key` / `scroll` / `launch` 这五个动作,如果既没传 `mode` 也没传 `desktop`,插件不猜,直接拦下并返回一段选项文本,让模型调 `ask_user_question` 去问。用户选完,带着明确选择重试:
+`click` / `type` / `key` / `scroll` / `launch` 这五个动作,既没传 `mode` 也没传 `desktop` 时会被拦下,返回一段选项文本,由模型调 `ask_user_question` 询问。用户选完,带着明确选择重试:
 
 | 用户选择 | 重试时传的参数 | 实际行为 |
 |---|---|---|
@@ -14,7 +12,7 @@
 | 当前桌面·接管 | `mode:"takeover"` | 真实鼠标键盘,会抢前台;只在用户明确选了这个才用 |
 | 隐藏桌面 | `desktop:"dsh-work"`(或用户指定的名字) | 在独立非输入桌面里后台新开/操作,不打扰当前桌面 |
 
-读操作 `list_windows` / `list_desktops` / `tree` / `shot` 不用选,直接调。插件还往 DSH 注册了一条常驻 guidance(`section:"desktop-suite-where"`,`order:"TOOLS_SDK"`,随工具可用性进出 system prompt),让每个对话里的模型都记得「动鼠标前先问去处」,不靠单次工具描述硬背。
+读操作 `list_windows` / `list_desktops` / `tree` / `shot` 不需要先选去处。插件另向 DSH 注册一条常驻 guidance(`section:"desktop-suite-where"`,`order:"TOOLS_SDK"`,随工具可用性进出 system prompt),让每个对话里的模型都记得这条规矩。
 
 ## 三种去处
 
@@ -24,7 +22,7 @@
 | takeover(显式接管) | `mode:"takeover"` | 窗口带到前台并校验成功,真实鼠标/键盘/剪贴板(SendKeys);click/scroll 完把指针放回原处 | background 不管用、或用户明确允许动鼠标键盘时 |
 | 隐藏桌面 | `action:"launch"` 带 `desktop`,后续动作带同一个 `desktop` | 在独立非输入桌面创建/启动程序,窗口不进入交互桌面;只能用 background 动作 | 完全不想让窗口冒出来打扰;后台批处理 |
 
-background 有个限度要说清:Chromium/Electron/游戏这类自绘界面对 PostMessage 和 UIA 控件模式可能不响应,那就得 takeover,或者走浏览器/CDP 通道。takeover 会抢前台、临时动鼠标、覆盖剪贴板(type),该用再用。0.3.0 之前不传 `mode` 默认就是 background,现在不传会被拦下先问;`desktop` 隐藏桌面本来就算明确选择,不受影响。
+background 的边界在自绘界面:Chromium/Electron/游戏对 PostMessage 与 UIA 控件模式可能不响应,这类只能 takeover,或走浏览器/CDP 通道。takeover 会抢前台、临时动鼠标、覆盖剪贴板(type),该用再用。0.3.0 之前不传 `mode` 默认就是 background,现在不传会被拦下先问;`desktop` 隐藏桌面本身就算明确选择,不受影响。
 
 ## 动作
 
@@ -41,7 +39,7 @@ background 有个限度要说清:Chromium/Electron/游戏这类自绘界面对 P
 | launch | 不带 `desktop` 在当前桌面起进程(detached);带 `desktop` 在隐藏桌面起,返回 pid |
 | close | 按 pid 结束进程(从 launch 的返回值里拿) |
 
-顺手记一个典型流程:`list_windows`(或 `list_desktops`) → `tree` 拿 ref → `click`/`type`/`key` → `shot` 验证。
+典型流程:`list_windows`(或 `list_desktops`) → `tree` 拿 ref → `click`/`type`/`key` → `shot` 验证。
 
 ## 隐藏桌面怎么用
 
@@ -49,22 +47,21 @@ background 有个限度要说清:Chromium/Electron/游戏这类自绘界面对 P
 2. 之后所有动作带上 `desktop:"dsh-work"`:`tree`/`click`/`type`/`key`/`scroll`/`shot`/`list_windows`。第一次动作时,插件经 `lib/ps/hidden.ps1 ... -JsonFile {action:"worker"}` 在该隐藏桌面里按需拉起一个常驻 `act.ps1 -Worker`,之后同一桌面的动作都走它的一行 JSON 收发(热态 `tree` 约 1–4ms、`shot` 约 80ms)。
 3. `close` 掉该桌面最后一个由插件 `launch` 的进程后,插件会收掉对应的隐藏 worker,桌面随之销毁;插件停用/重载/DSH 退出也会收掉全部 worker。应用自己退出导致桌面消失时,下次 `launch`/动作会重建。`list_desktops` 可以查看现存桌面。
 
-几个限制说在前面:隐藏桌面里只能 `background`;已有窗口搬不进去,必须先在隐藏桌面重新 launch;没有屏幕像素,`shot` 必须带 `window`;需要交互桌面的应用(部分 Electron/WinUI/输入法依赖)在隐藏桌面可能起不来。WinForms 在隐藏桌面实测:launch、list_windows、tree(名字/坐标可读,ControlType 可能报 Pane、patterns 为空)、PostMessage click/type/scroll/key 都通过。首次动作要等该桌面的 worker 启动(约 0.75 秒),之后热态毫秒级。
+隐藏桌面里只能 `background`;已有窗口搬不进去,必须先在隐藏桌面重新 launch;没有屏幕像素,`shot` 必须带 `window`;需要交互桌面的应用(部分 Electron/WinUI/输入法依赖)在隐藏桌面可能起不来。WinForms 在隐藏桌面实测:launch、list_windows、tree(名字/坐标可读,ControlType 可能报 Pane、patterns 为空)、PostMessage click/type/scroll/key 都通过。首次动作要等该桌面的 worker 启动(约 0.75 秒),之后热态毫秒级。
 
 ## 实现
 
-0.5.0 起,热路径(UIA、窗口枚举、隐藏桌面启动)编进了预编译程序集 `lib/native/DesktopSuite.dll`(源码 `DesktopSuite.cs`,由 `lib/native/build.ps1` 用 .NET Framework 4.x 自带 `csc.exe /optimize+` 编译;只改 C# 才需重跑,运行中的 worker 会锁 DLL,重编前先停插件)。`act.ps1` / `hidden.ps1` 用 `[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))` 加载——`Add-Type -Path` 在部分盘符会被 CLR 当成网络位置程序集抛 0x80131515;DLL 缺失时自动退回从 `.cs` 现场编译,功能一样但慢。UIA 树遍历、窗口枚举(含进程名)、隐藏桌面 CreateProcess、桌面枚举都由 C# 完成,PowerShell 只剩动作编排和 JSON 收发。`act.ps1` 启动时在 PowerShell 里预热一次 `AutomationElement.RootElement`:不预热的话,进程首次 `tree` 要多花约 1 秒(实测 1.2s vs 0.1s)。
+0.5.0 起,热路径(UIA、窗口枚举、隐藏桌面启动)编进预编译程序集 `lib/native/DesktopSuite.dll`(源码 `DesktopSuite.cs`,由 `lib/native/build.ps1` 用 .NET Framework 4.x 自带 `csc.exe /optimize+` 编译;只改 C# 才需重跑,运行中的 worker 会锁 DLL,重编前先停插件)。`act.ps1` / `hidden.ps1` 用 `[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))` 加载:`Add-Type -Path` 在部分盘符会被 CLR 当成网络位置程序集抛 0x80131515。DLL 缺失时自动退回从 `.cs` 现场编译,功能一样但慢。UIA 树遍历、窗口枚举(含进程名)、隐藏桌面 CreateProcess、桌面枚举都由 C# 完成,PowerShell 只剩动作编排和 JSON 收发。`act.ps1` 启动时预热一次 `AutomationElement.RootElement`,否则进程首次 `tree` 多花约 1 秒(实测 1.2s vs 0.1s)。
 
-`act.ps1` 以常驻 worker 模式运行(`-Worker`):当前桌面在插件加载时预启动一个 Windows PowerShell 5.1 进程;隐藏桌面按需为每个桌面各起一个同款 worker(跑在隐藏桌面内,由 `hidden.ps1` 的 `worker` 动作拉起),之后每次动作(含 `list_windows`/`tree`/`click`/`type`/`key`/`scroll`/`shot`)都经 stdin/stdout 一行 JSON 收发,省掉反复起进程和编译的开销。worker 默认常驻不回收(内存换速度,一个进程约 80MB);想让它闲置后自动退出,设环境变量 `DSH_DESKTOP_SUITE_IDLE_MS` 为正数毫秒;插件卸载/重载/DSH 退出时随之清理,隐藏 worker 在该桌面最后一个已知 launch 进程被 close 后也收掉。`list_desktops` 仍是一次性进程。**零 npm 依赖**——Windows 自带什么就用什么。
+`act.ps1` 以常驻 worker 模式运行(`-Worker`):当前桌面在插件加载时预启动一个 Windows PowerShell 5.1 进程;隐藏桌面按需为每个桌面各起一个同款 worker(跑在隐藏桌面内,由 `hidden.ps1` 的 `worker` 动作拉起),之后每次动作(含 `list_windows`/`tree`/`click`/`type`/`key`/`scroll`/`shot`)都经 stdin/stdout 一行 JSON 收发。worker 默认常驻不回收(内存换速度,一个进程约 80MB);设环境变量 `DSH_DESKTOP_SUITE_IDLE_MS` 为正数毫秒可让它闲置后自动退出;插件卸载/重载/DSH 退出时随之清理,隐藏 worker 在该桌面最后一个已知 launch 进程被 close 后也收掉。`list_desktops` 仍是一次性进程。**零 npm 依赖**,Windows 自带什么就用什么。
 
-日志与排错,几条踩出来的经验:
-- 一次性进程的参数写临时 JSON 文件传(`-JsonFile`),不走 stdin 管道;常驻 worker 走逐行 JSON;统一 UTF-8(PS5.1 读管道用 UTF-8 `StreamReader`,否则中文按 GBK 变乱码;`hidden.ps1` 给隐藏 worker 的参数每次写临时 JSON 文件、进程退出后删除)。
-- `hidden.ps1 launch` 的目标进程会比脚本活得久,所以 Node 侧用 `stdio:"ignore"`,结果写 `resultFile` 再读,避免管道被孙进程继承卡住。
-- 隐藏桌面里跑 PowerShell 用 STARTF_USESTDHANDLES + CREATE_NO_WINDOW + 重定向输出到临时文件,stdin 必须给有效 NUL 句柄;但 `launch` 走原型验证过的 `flags=0`、不重定向、不继承句柄——CREATE_NO_WINDOW/DETACHED 或 STARTF_USESTDHANDLES 会让 `-STA` WinForms 等启动即退。
+排错时记住三点。一次性进程的参数写临时 JSON 文件传(`-JsonFile`),不走 stdin 管道;常驻 worker 走逐行 JSON;统一 UTF-8(PS5.1 读管道用 UTF-8 `StreamReader`,否则中文按 GBK 变乱码;`hidden.ps1` 给隐藏 worker 的参数每次写临时 JSON 文件、进程退出后删除)。
+- `hidden.ps1 launch` 的目标进程比脚本活得久,Node 侧用 `stdio:"ignore"`,结果写 `resultFile` 再读,避免管道被孙进程继承卡住。
+- 隐藏桌面里跑 PowerShell 用 STARTF_USESTDHANDLES + CREATE_NO_WINDOW + 重定向输出到临时文件,stdin 必须给有效 NUL 句柄;`launch` 则走原型验证过的 `flags=0`、不重定向、不继承句柄——CREATE_NO_WINDOW/DETACHED 或 STARTF_USESTDHANDLES 会让 `-STA` WinForms 启动即退。
 
-## 安装(别走 pnpm,这是事故换来的)
+## 安装(不走 pnpm)
 
-pnpm install 会把中文路径的 link 写成 GBK 乱码,还会把 node_modules 里的包搬进 .ignored——2026-12-18 那次事故的根源就在这。安装与升级都按下面五步来:
+pnpm install 会把中文路径的 link 写成 GBK 乱码,并把 node_modules 里的包搬进 .ignored(2026-12-18 事故的根源)。安装与升级按五步:
 
 1. 源码:`git clone https://github.com/jiuchen2026/dsh-desktop-suite.git`(放到任意不含中文与空格的路径)
 2. profile `package.json` 的 dependencies 里加 `"dsh-desktop-suite": "link:<克隆路径>"`(UTF-8)
@@ -75,7 +72,7 @@ pnpm install 会把中文路径的 link 写成 GBK 乱码,还会把 node_modules
 ## 已知边界
 
 - **win 键不支持**(SendKeys 无 Win 键语法,background 也拒绝);takeover 键名用原生 SendKeys。
-- ps1 必须**带 UTF-8 BOM**——Windows PowerShell 5.1 对无 BOM 文件按 GBK 解析,中文串直接劈语法;**每次用 edit/apply_patch 改 ps1 后必须补 BOM**。
+- ps1 必须**带 UTF-8 BOM**:Windows PowerShell 5.1 对无 BOM 文件按 GBK 解析,中文串直接劈语法;**每次用 edit/apply_patch 改 ps1 后必须补 BOM**。
 - `click`/`key` 的 background ref 由 act.ps1 自己按路径重新定位 UIA 控件(界面变了会报 ref 过期,重新 tree);takeover 的 ref→坐标依赖内存缓存(最近 16 个窗口)。
 - tree 默认深度 4、上限 200 控件,防大树爆炸。
 - 当前桌面首个动作需等 worker 启动(约 0.5 秒);之后同一 worker 内实测 `list_windows` 约 20–30ms、`tree` 约 16–17ms、`shot` 约 90ms(0.4.x 每次起独立进程约 475ms 以上)。隐藏桌面首个动作要拉起该桌面的 worker(约 0.75 秒,旧版每动作约 1 秒),热态 `tree` 约 1–4ms、`shot` 约 80ms。330 个控件的压力窗口实测 `tree`:旧版 PowerShell 递归 218–245ms,新版 C# 110–156ms,输出节点与旧版一致。worker 崩溃或单次超时会自动重置,下一次调用重新拉起。
@@ -88,7 +85,7 @@ pnpm install 会把中文路径的 link 写成 GBK 乱码,还会把 node_modules
 - 主通道:`lib/index.js` 用 electron `clipboard.writeText`(同步完整提交),ps1 只管前台化+粘贴(`clipReady=true`);electron 不可用时兜底 ps1 内 P/Invoke HGLOBAL 写 NUL 文本。
 - 焦点处理:窗口从最小化恢复/后台切回时焦点可能落在菜单栏,`Focus-Content` 找 Edit/Document/ClassName='Edit' SetFocus 容错。
 - 最小化窗口:Focus-Window 里 IsIconic → ShowWindow(SW_RESTORE) 自动恢复。
-- 前台切换后必须验证 `GetForegroundWindow()==目标`,3 次重试失败就取消动作——键盘剪贴板落到错误窗口是事故,宁可报错。
+- 前台切换后必须验证 `GetForegroundWindow()==目标`,3 次重试失败就取消动作:键盘剪贴板落到错误窗口是事故,宁可报错。
 - `shot` 用 PrintWindow(PW_RENDERFULLCONTENT=2)直接画窗口内容,遮挡无关。
 
 ## 版本
@@ -103,7 +100,7 @@ pnpm install 会把中文路径的 link 写成 GBK 乱码,还会把 node_modules
 
 ## 附带工具
 
-`scripts/publish.ps1`(配 `scripts/publish.cmd` 包装器)是一个不走 git push 的 GitHub 直传脚本,用 REST API 建仓、传文件,内容没变的文件自动跳过。本仓库自己就是用它发布的,它发布它自己。
+`scripts/publish.ps1`(配 `scripts/publish.cmd` 包装器)不走 git push,用 REST API 建仓、传文件,内容未变的文件自动跳过。本仓库即由此脚本发布。
 
 ```
 publish.cmd -Repo 用户名/仓库名 -Dir 本地目录 [-Message 说明]
