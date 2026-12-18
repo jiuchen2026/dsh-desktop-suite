@@ -14,7 +14,7 @@
 
 读操作 `list_windows` / `list_desktops` / `tree` / `shot` 不需要先选去处。插件另向 DSH 注册一条常驻 guidance(`section:"desktop-suite-where"`,`order:"TOOLS_SDK"`,随工具可用性进出 system prompt),让每个对话里的模型都记得这条规矩。
 
-## 三种操作位置
+## 三种执行位置
 
 | 去处 | 怎么选 | 行为 | 适合 |
 |---|---|---|---|
@@ -24,7 +24,7 @@
 
 background 的边界在自绘界面:Chromium/Electron/游戏对 PostMessage 与 UIA 控件模式可能不响应,这类只能 takeover,或走浏览器/CDP 通道。takeover 会抢前台、临时动鼠标、覆盖剪贴板(type),该用再用。0.3.0 之前不传 `mode` 默认就是 background,现在不传会被拦下先问;`desktop` 隐藏桌面本身就算明确选择,不受影响。
 
-## 动作
+## 动作一览
 
 | 动作 | 干什么 |
 |---|---|
@@ -41,7 +41,7 @@ background 的边界在自绘界面:Chromium/Electron/游戏对 PostMessage 与 
 
 典型流程:`list_windows`(或 `list_desktops`) → `tree` 拿 ref → `click`/`type`/`key` → `shot` 验证。
 
-## 隐藏桌面怎么用
+## 隐藏桌面的工作流
 
 1. `desktop_suite({action:"launch", exe:"powershell.exe", launchArgs:["-NoProfile","-STA","-File","C:\\path\\app.ps1"], desktop:"dsh-work"})` → 返回 `pid`、`desktop`。
 2. 之后所有动作带上 `desktop:"dsh-work"`:`tree`/`click`/`type`/`key`/`scroll`/`shot`/`list_windows`。第一次动作时,插件经 `lib/ps/hidden.ps1 ... -JsonFile {action:"worker"}` 在该隐藏桌面里按需拉起一个常驻 `act.ps1 -Worker`,之后同一桌面的动作都走它的一行 JSON 收发(热态 `tree` 约 1–4ms、`shot` 约 80ms)。
@@ -49,7 +49,7 @@ background 的边界在自绘界面:Chromium/Electron/游戏对 PostMessage 与 
 
 隐藏桌面里只能 `background`;已有窗口搬不进去,必须先在隐藏桌面重新 launch;没有屏幕像素,`shot` 必须带 `window`;需要交互桌面的应用(部分 Electron/WinUI/输入法依赖)在隐藏桌面可能起不来。WinForms 在隐藏桌面实测:launch、list_windows、tree(名字/坐标可读,ControlType 可能报 Pane、patterns 为空)、PostMessage click/type/scroll/key 都通过。首次动作要等该桌面的 worker 启动(约 0.75 秒),之后热态毫秒级。
 
-## 实现
+## 实现架构
 
 0.5.0 起,热路径(UIA、窗口枚举、隐藏桌面启动)编进预编译程序集 `lib/native/DesktopSuite.dll`(源码 `DesktopSuite.cs`,由 `lib/native/build.ps1` 用 .NET Framework 4.x 自带 `csc.exe /optimize+` 编译;只改 C# 才需重跑,运行中的 worker 会锁 DLL,重编前先停插件)。`act.ps1` / `hidden.ps1` 用 `[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))` 加载:`Add-Type -Path` 在部分盘符会被 CLR 当成网络位置程序集抛 0x80131515。DLL 缺失时自动退回从 `.cs` 现场编译,功能一样但慢。UIA 树遍历、窗口枚举(含进程名)、隐藏桌面 CreateProcess、桌面枚举都由 C# 完成,PowerShell 只剩动作编排和 JSON 收发。`act.ps1` 启动时预热一次 `AutomationElement.RootElement`,否则进程首次 `tree` 多花约 1 秒(实测 1.2s vs 0.1s)。
 
@@ -59,7 +59,7 @@ background 的边界在自绘界面:Chromium/Electron/游戏对 PostMessage 与 
 - `hidden.ps1 launch` 的目标进程比脚本活得久,Node 侧用 `stdio:"ignore"`,结果写 `resultFile` 再读,避免管道被孙进程继承卡住。
 - 隐藏桌面里跑 PowerShell 用 STARTF_USESTDHANDLES + CREATE_NO_WINDOW + 重定向输出到临时文件,stdin 必须给有效 NUL 句柄;`launch` 则走原型验证过的 `flags=0`、不重定向、不继承句柄——CREATE_NO_WINDOW/DETACHED 或 STARTF_USESTDHANDLES 会让 `-STA` WinForms 启动即退。
 
-## 安装(不走 pnpm)
+## 安装:手动接入(绕过 pnpm)
 
 pnpm install 会把中文路径的 link 写成 GBK 乱码,并把 node_modules 里的包搬进 .ignored(2026-12-18 事故的根源)。安装与升级按五步:
 
@@ -69,7 +69,7 @@ pnpm install 会把中文路径的 link 写成 GBK 乱码,并把 node_modules �
 4. 建 junction:`node_modules\dsh-desktop-suite` → 源码目录
 5. 重启 DSH 或重载插件,`desktop_suite` 出现在工具表
 
-## 已知边界
+## 已知限制
 
 - **win 键不支持**(SendKeys 无 Win 键语法,background 也拒绝);takeover 键名用原生 SendKeys。
 - ps1 必须**带 UTF-8 BOM**:Windows PowerShell 5.1 对无 BOM 文件按 GBK 解析,中文串直接劈语法;**每次用 edit/apply_patch 改 ps1 后必须补 BOM**。
@@ -88,7 +88,7 @@ pnpm install 会把中文路径的 link 写成 GBK 乱码,并把 node_modules �
 - 前台切换后必须验证 `GetForegroundWindow()==目标`,3 次重试失败就取消动作:键盘剪贴板落到错误窗口是事故,宁可报错。
 - `shot` 用 PrintWindow(PW_RENDERFULLCONTENT=2)直接画窗口内容,遮挡无关。
 
-## 版本
+## 变更记录
 
 - 0.5.0(2026-12-18):三项提速。① 预编译程序集 `lib/native/DesktopSuite.dll`(`DesktopSuite.cs` + `build.ps1`),UIA `tree`、窗口枚举、隐藏桌面 `CreateProcess`、桌面枚举搬进 C#;② 隐藏桌面改为每桌面按需常驻 worker(`hidden.ps1` 的 `worker` 动作),热态 `tree` 由约 1 秒降到 1–4ms、`shot` 约 80ms,首个动作约 0.75 秒;③ 修 CLR 网络位置程序集加载失败导致回退现场编译的问题(改为字节加载,0x80131515),修 UIA 首次 C# 遍历约 1.2 秒的冷启动(启动时 PowerShell 预热 RootElement);顺带修 `list_desktops` 桌面名只显示首字母(`EnumDeskProc` Unicode 封送)与 worker stdin UTF-8 读中文乱码;版本号、清单与 README 同步。
 - 0.4.0(2026-12-18):`act.ps1` 新增 `-Worker` 常驻模式(逐行 JSON 协议、异常统一转 `{ok:false,error}` 不退出);Node 侧加 `ActWorker`(预启动、串行队列、超时重置、闲置回收、崩溃自动重启);当前桌面 list_windows/tree/click/type/key/scroll 从每次约 475ms 降到 worker 内 15–26ms;顺带修 tree 的 `count` 在嵌套函数里恒为 0;版本号、清单与 README 同步。
@@ -98,7 +98,7 @@ pnpm install 会把中文路径的 link 写成 GBK 乱码,并把 node_modules �
 - 0.2.0(2026-12-18):新增统一 `mode`(background 默认 / takeover)、`desktop` 隐藏桌面、`launch`/`close`/`list_desktops`;act.ps1 重写;实测零鼠标抢占后台点击/输入/滚轮/按键与隐藏桌面启动。
 - 0.1.0:初版 list_windows / tree / click / type / key / scroll / shot。
 
-## 附带工具
+## 发布脚本
 
 `scripts/publish.ps1`(配 `scripts/publish.cmd` 包装器)不走 git push,用 REST API 建仓、传文件,内容未变的文件自动跳过。本仓库即由此脚本发布。
 
