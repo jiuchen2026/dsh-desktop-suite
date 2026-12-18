@@ -34,8 +34,14 @@ if (-not $files) { throw "目录里没有文件: $Dir" }
 $exist = $null
 try { $exist = Api Get "https://api.github.com/repos/$Repo" } catch {}
 if (-not $exist) {
-  $null = Api Post 'https://api.github.com/user/repos' @{ name = ($Repo -split '/')[1]; private = $false }
-  "仓库已创建: $Repo"
+  try {
+    $null = Api Post 'https://api.github.com/user/repos' @{ name = ($Repo -split '/')[1]; private = $false }
+    "仓库已创建: $Repo"
+  } catch {
+    # GET /repos 偶发失败时会误进建仓;GitHub 422 name already exists = 仓库其实在,继续上传
+    if ($_.Exception.Message -match 'already exists') { "仓库已存在: $Repo" }
+    else { throw }
+  }
 }
 
 # --- 逐文件上传(sha 相同跳过) ---
