@@ -1,5 +1,7 @@
 # dsh-desktop-suite
 
+<img src="assets/icon.png" width="96" align="right" alt="dsh-desktop-suite 图标:奇点漩涡">
+
 给 DSH 写的 Windows 桌面控制套件。一个工具 `desktop_suite`,管齐窗口枚举、控件树、点击、输入、按键、滚轮、截图、启动与关闭进程。凡是会动鼠标键盘、会起程序的调用,插件都先问用户去哪做——当前桌面后台、当前桌面接管,还是独立隐藏桌面——不替用户默认。
 
 ## 执行位置前置确认(0.3.0 起)
