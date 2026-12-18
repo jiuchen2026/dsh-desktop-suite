@@ -1,0 +1,451 @@
+﻿# dsh-desktop-suite · act.ps1
+# 统一动作引擎:list_windows / tree / click / type / key / scroll / shot
+# 输入分两种模式:
+#   background(默认): UIA 控件模式 / PostMessage,不抢前台、不移动鼠标、不碰剪贴板
+#   takeover:         显式接管——窗口带到前台、真实鼠标/键盘(动作完尽量把指针放回原处)
+# 零第三方依赖:Windows 自带 UIAutomation + user32 P/Invoke
+# 非 worker 参数走 -JsonFile(UTF-8 JSON 文件),由调用方写临时文件——绕开 stdin 管道编码的坑
+param([string]$JsonFile, [switch]$Worker)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+
+# 原生热路径:优先加载预编译的 DesktopSuite.dll(加载只需几十毫秒);
+# 没有 DLL(比如只拷了脚本)时用 Add-Type 从 DesktopSuite.cs 现场编译兜底,功能一样。
+$nativeDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'native'
+$nativeDll = Join-Path $nativeDir 'DesktopSuite.dll'
+$nativeSrc = Join-Path $nativeDir 'DesktopSuite.cs'
+Add-Type -AssemblyName WindowsBase
+$nativeOk = $false
+if (Test-Path -LiteralPath $nativeDll) {
+  # 用字节加载绕过 CLR 的「网络位置程序集」CAS 拦截(Add-Type -Path 在部分机器/盘符上会抛 0x80131515)
+  try { [void][Reflection.Assembly]::Load([IO.File]::ReadAllBytes($nativeDll)); $nativeOk = $true } catch { }
+}
+if (-not $nativeOk) {
+  if (-not (Test-Path -LiteralPath $nativeSrc)) { throw "缺少原生程序集:$nativeDll(也没有源码 $nativeSrc)" }
+  $nativeRefs = @(
+    [System.Windows.Automation.AutomationElement].Assembly.Location,
+    [System.Windows.Automation.ControlType].Assembly.Location,
+    [System.Windows.Rect].Assembly.Location
+  ) | Select-Object -Unique
+  Add-Type -Path $nativeSrc -ReferencedAssemblies $nativeRefs
+}
+# 预热 UIA 客户端:先在 PowerShell 里触碰一次 RootElement,UIA 会走系统自带的快速桥;
+# 若把首次调用留给 C# 遍历,进程首次树遍历要多花约 1 秒(实测 1.2s vs 0.1s)
+[void][System.Windows.Automation.AutomationElement]::RootElement
+function Out-Err([string]$msg) {
+  throw $msg
+}
+
+function Make-XY([int]$x, [int]$y) {
+  return [IntPtr]([int64]((([int64]$y) -band 0xFFFF) * 65536) -bor (([int64]$x) -band 0xFFFF))
+}
+
+# 在可见顶层窗口里按标题子串找 hwnd;返回数组(多个时第一个是 Z 序最高的)
+function Find-WindowHwnd([string]$substr) {
+  $found = New-Object System.Collections.ArrayList
+  $cb = [DS.EnumProc]{ param($h, $l)
+    if ([DS.Dsk]::IsWindowVisible($h)) {
+      $sb = New-Object System.Text.StringBuilder 512
+      [DS.Dsk]::GetWindowText($h, $sb, 512) | Out-Null
+      $t = $sb.ToString()
+      if ($t -and $t.ToLower().Contains($substr.ToLower())) { [void]$found.Add(@{ hwnd = $h.ToInt64(); title = $t }) }
+    }
+    return $true
+  }
+  [DS.Dsk]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null
+  return ,$found   # 逗号防拆包:单元素时保持数组,$ws[0] 才拿得到哈希表
+}
+
+# 按 tree 的 ref 路径重新找到 UIA 元素(界面变了路径越界就报错,让调用方重新 tree)
+function Get-TargetElement([string]$substr, [string]$ref) {
+  $auto = [System.Windows.Automation.AutomationElement]
+  $cond = New-Object System.Windows.Automation.PropertyCondition($auto::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)
+  $wins = $auto::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)
+  $target = $null
+  foreach ($w in $wins) { if ($w.Current.Name -and $w.Current.Name.ToLower().Contains($substr.ToLower())) { $target = $w; break } }
+  if (-not $target) { throw "没找到标题含「$substr」的窗口" }
+  if (-not $ref) { return $target }
+  $el = $target
+  foreach ($seg in ([string]$ref).Split('.')) {
+    $idx = 0
+    if (-not [int]::TryParse($seg, [ref]$idx) -or $idx -lt 1) { throw "ref「$ref」格式不对" }
+    $kids = $el.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+    if ($idx -gt $kids.Count) { throw "ref「$ref」已过期(界面变了),请重新 tree" }
+    $el = $kids[$idx - 1]
+  }
+  return $el
+}
+
+# 同步写 CF_UNICODETEXT 到全局剪贴板——PS5.1 的 Set-Clipboard 是 OLE 延迟渲染,
+# 同进程内立即 ^v 粘贴会拿到空数据;这里真实 HGLOBAL 一次提交,无渲染回调
+function Set-ClipboardText([string]$s) {
+  [void][DS.Dsk]::OpenClipboard([IntPtr]::Zero)
+  [void][DS.Dsk]::EmptyClipboard()
+  $bytes = [System.Text.Encoding]::Unicode.GetBytes($s + "`0")
+  $hg = [DS.Dsk]::GlobalAlloc([DS.Dsk]::GMEM_MOVEABLE, [UIntPtr]([UInt64]$bytes.Length))
+  $p = [DS.Dsk]::GlobalLock($hg)
+  [System.Runtime.InteropServices.Marshal]::Copy($bytes, 0, $p, $bytes.Length)
+  [void][DS.Dsk]::GlobalUnlock($hg)
+  [void][DS.Dsk]::SetClipboardData([DS.Dsk]::CF_UNICODETEXT, $hg)
+  [void][DS.Dsk]::CloseClipboard()
+}
+
+# 把键盘焦点钉进内容区:窗口从最小化恢复/后台切回时,焦点默认落在菜单栏(查看(V)高亮),
+# ^v 会被菜单吃掉——找第一个 Edit/Document 控件 UIA SetFocus
+function Focus-Content([string]$substr) {
+  $auto = [System.Windows.Automation.AutomationElement]
+  $cond = New-Object System.Windows.Automation.PropertyCondition($auto::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)
+  $wins = $auto::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)
+  foreach ($w in $wins) {
+    if (-not $w.Current.Name -or -not $w.Current.Name.ToLower().Contains($substr.ToLower())) { continue }
+    $editC = New-Object System.Windows.Automation.PropertyCondition($auto::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
+    $docC = New-Object System.Windows.Automation.PropertyCondition($auto::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document)
+    $clsC = New-Object System.Windows.Automation.PropertyCondition($auto::ClassNameProperty, 'Edit')
+    $or = New-Object System.Windows.Automation.OrCondition([System.Windows.Automation.Condition[]]@($editC, $docC, $clsC))
+    $el = $w.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $or)
+    if ($el) { try { $el.SetFocus() } catch { }; Start-Sleep -Milliseconds 120 }
+    break
+  }
+}
+
+# 把窗口带到前台并验证(ALT 抖一下解前台锁;重试 3 次,失败返回 $false)——只在 takeover 模式用
+function Focus-Window([Int64]$hwnd) {
+  $h = [IntPtr]$hwnd
+  if ([DS.Dsk]::IsIconic($h)) { [void][DS.Dsk]::ShowWindow($h, [DS.Dsk]::SW_RESTORE); Start-Sleep -Milliseconds 200 }
+  foreach ($i in 1..3) {
+    [DS.Dsk]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+    [void][DS.Dsk]::SetForegroundWindow($h)
+    [DS.Dsk]::keybd_event(0x12, 0, [DS.Dsk]::KEYUP, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 150
+    if ([DS.Dsk]::GetForegroundWindow() -eq $h) { return $true }
+  }
+  return $false
+}
+
+# 后台按键:把简单键名/组合翻译成 VK 码
+function Get-Vk([string]$k) {
+  $n = $k.ToLower()
+  switch ($n) {
+    'enter' { return 0x0D } 'return' { return 0x0D }
+    'esc' { return 0x1B } 'escape' { return 0x1B }
+    'tab' { return 0x09 } 'space' { return 0x20 }
+    'backspace' { return 0x08 } 'bs' { return 0x08 }
+    'delete' { return 0x2E } 'del' { return 0x2E }
+    'up' { return 0x26 } 'down' { return 0x28 } 'left' { return 0x25 } 'right' { return 0x27 }
+    'home' { return 0x24 } 'end' { return 0x23 } 'pageup' { return 0x21 } 'pagedown' { return 0x22 }
+    'f1' { return 0x70 } 'f2' { return 0x71 } 'f3' { return 0x72 } 'f4' { return 0x73 }
+    'f5' { return 0x74 } 'f6' { return 0x75 } 'f7' { return 0x76 } 'f8' { return 0x77 }
+    'f9' { return 0x78 } 'f10' { return 0x79 } 'f11' { return 0x7A } 'f12' { return 0x7B }
+    default {
+      if ($n.Length -eq 1) { return [int][char]($n.ToUpper()[0]) }
+      throw "后台 key 不认识键名「$k」"
+    }
+  }
+}
+
+function Invoke-Action([object]$A) {
+$mode = 'background'
+if ($A.mode) { $mode = ([string]$A.mode).ToLower() }
+if ($mode -ne 'background' -and $mode -ne 'takeover') { Out-Err "未知 mode「$($A.mode)」,可用 background / takeover" }
+
+switch ($A.action) {
+
+  'list_windows' {
+    $list = [DS.Dsk]::ListWindows()
+    @{ ok = $true; action = 'list_windows'; windows = @($list) } | ConvertTo-Json -Depth 4 -Compress
+  }
+
+  'tree' {
+    $substr = [string]$A.window
+    if (-not $substr) { Out-Err 'tree 需要 window 参数(标题子串)' }
+    $maxDepth = if ($A.depth) { [int]$A.depth } else { 4 }
+    $maxNodes = if ($A.max) { [int]$A.max } else { 200 }
+    $q = if ($A.query) { [string]$A.query } else { '' }
+    # 整棵控件树在 C#(DS.Uia.Tree)里遍历;PowerShell 只负责把结果转成 JSON
+    $r = [DS.Uia]::Tree($substr, $maxDepth, $maxNodes, $q)
+    if (-not $r.ok) { Out-Err $r.error }
+    @{ ok = $true; action = 'tree'; window = $r.window; hwnd = $r.hwnd; count = $r.count; nodes = @($r.nodes) } | ConvertTo-Json -Depth 5 -Compress
+  }
+
+  'click' {
+    if ($mode -eq 'background') {
+      $used = $null; $el = $null; $h = [IntPtr]::Zero; $cx = 0; $cy = 0; $atDesc = ''
+      if ($A.ref -and $A.window) {
+        try { $el = Get-TargetElement ([string]$A.window) ([string]$A.ref) } catch { Out-Err $_.Exception.Message }
+        # 1) UIA 控件模式:不移动鼠标、不抢焦点,对按钮/菜单项/复选框最稳
+        try { $p = $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern); $p.Invoke(); $used = 'uia.Invoke' } catch { }
+        if (-not $used) { try { $p = $el.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern); $p.Toggle(); $used = 'uia.Toggle' } catch { } }
+        if (-not $used) { try { $p = $el.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern); $p.Select(); $used = 'uia.Select' } catch { } }
+        if (-not $used) {
+          try {
+            $p = $el.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if ($p.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded) { $p.Collapse() } else { $p.Expand() }
+            $used = 'uia.ExpandCollapse'
+          } catch { }
+        }
+        if (-not $used) { try { $p = $el.GetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern); $p.DoDefaultAction(); $used = 'uia.LegacyDefault' } catch { } }
+        if ($used) {
+          @{ ok = $true; action = 'click'; via = $used; window = [string]$A.window; ref = [string]$A.ref } | ConvertTo-Json -Compress
+          return
+        }
+        # 2) PostMessage:给控件或顶层窗口发 WM_LBUTTONDOWN/UP(client 坐标)
+        $r = $el.Current.BoundingRectangle
+        if ($r.IsEmpty -or $r.Width -le 0 -or $r.Height -le 0) { Out-Err "控件 $($A.ref) 没有可点击区域(离屏或尺寸为 0)" }
+        $h = [IntPtr]$el.Current.NativeWindowHandle
+        if ($h -eq [IntPtr]::Zero -or -not [DS.Dsk]::IsWindow($h)) {
+          $ws = Find-WindowHwnd ([string]$A.window)
+          if ($ws.Count -eq 0) { Out-Err "没找到窗口「$($A.window)」" }
+          $h = [IntPtr]$ws[0].hwnd
+        }
+        $pt = New-Object DS.POINT
+        $pt.X = [int]($r.X + $r.Width / 2); $pt.Y = [int]($r.Y + $r.Height / 2)
+        [void][DS.Dsk]::ScreenToClient($h, [ref]$pt)
+        $cx = $pt.X; $cy = $pt.Y
+        $atDesc = "ref=$($A.ref)"
+      } elseif ($null -ne $A.x -and $null -ne $A.y) {
+        $sp = New-Object DS.POINT
+        $sp.X = [int]$A.x; $sp.Y = [int]$A.y
+        $h = [DS.Dsk]::WindowFromPoint($sp)
+        if ($h -eq [IntPtr]::Zero) { Out-Err "坐标($($A.x),$($A.y))上没有窗口" }
+        [void][DS.Dsk]::ScreenToClient($h, [ref]$sp)
+        $cx = $sp.X; $cy = $sp.Y
+        $atDesc = "($($A.x),$($A.y))"
+      } else { Out-Err '后台 click 需要 ref(配 window)或 x,y 屏幕坐标' }
+      $lp = Make-XY $cx $cy
+      $okDown = [DS.Dsk]::PostMessage($h, 0x0201, [IntPtr]1, $lp)
+      Start-Sleep -Milliseconds 30
+      $okUp = [DS.Dsk]::PostMessage($h, 0x0202, [IntPtr]::Zero, $lp)
+      if (-not $okDown -or -not $okUp) { Out-Err ("PostMessage 点击失败(错误 " + [Runtime.InteropServices.Marshal]::GetLastWin32Error() + ")") }
+      @{ ok = $true; action = 'click'; via = 'postmessage'; hwnd = $h.ToInt64(); at = $atDesc; client = "$cx,$cy" } | ConvertTo-Json -Compress
+      return
+    }
+
+    # takeover:真实鼠标点击;点完把指针放回原位
+    if ($null -eq $A.x -or $null -eq $A.y) { Out-Err 'click 需要 x,y(屏幕坐标)' }
+    if ($A.window) {
+      $ws = Find-WindowHwnd ([string]$A.window)
+      if ($ws.Count -gt 0 -and -not (Focus-Window $ws[0].hwnd)) { Out-Err "前台切换失败:「$($ws[0].title)」没到前台,点击已取消" }
+    }
+    $orig = New-Object DS.POINT
+    $hasOrig = [DS.Dsk]::GetCursorPos([ref]$orig)
+    [void][DS.Dsk]::SetCursorPos([int]$A.x, [int]$A.y)
+    Start-Sleep -Milliseconds 60
+    [DS.Dsk]::mouse_event([DS.Dsk]::LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 40
+    [DS.Dsk]::mouse_event([DS.Dsk]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 50
+    if ($hasOrig) { [void][DS.Dsk]::SetCursorPos($orig.X, $orig.Y) }
+    @{ ok = $true; action = 'click'; via = 'mouse'; at = "$($A.x),$($A.y)" } | ConvertTo-Json -Compress
+  }
+
+  'type' {
+    $textValue = [string]$A.text
+    if ($mode -eq 'background') {
+      if (-not $A.window -or -not $A.ref) { Out-Err '后台 type 需要 window + ref(tree 拿到的控件编号),会把该控件内容设为 text;要像人一样敲键盘(不改原内容)请用 mode=takeover' }
+      try { $el = Get-TargetElement ([string]$A.window) ([string]$A.ref) } catch { Out-Err $_.Exception.Message }
+      $used = $null
+      try {
+        $vp = $el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        if (-not $vp.Current.IsReadOnly) { $vp.SetValue($textValue); $used = 'uia.ValuePattern' }
+      } catch { }
+      if (-not $used) {
+        $h = [IntPtr]$el.Current.NativeWindowHandle
+        if ($h -ne [IntPtr]::Zero -and [DS.Dsk]::IsWindow($h)) {
+          $res = [IntPtr]::Zero
+          $sent = [DS.Dsk]::SendMessageTimeout($h, 0x000C, [IntPtr]::Zero, $textValue, 2, 1500, [ref]$res)
+          if ($sent -ne [IntPtr]::Zero) { $used = 'wm_settext' }
+        }
+      }
+      if (-not $used) { Out-Err "控件 $($A.ref) 不支持后台填字(ValuePattern/WM_SETTEXT 都不可用)——改用 mode=takeover,或该应用改走浏览器/CDP 通道" }
+      @{ ok = $true; action = 'type'; window = [string]$A.window; ref = [string]$A.ref; chars = $textValue.Length; via = $used } | ConvertTo-Json -Compress
+      return
+    }
+
+    # takeover:剪贴板粘贴
+    if (-not $A.window) { Out-Err 'type 需要 window 参数' }
+    $ws = Find-WindowHwnd ([string]$A.window)
+    if ($ws.Count -eq 0) { Out-Err "没找到窗口「$($A.window)」" }
+    if (-not (Focus-Window $ws[0].hwnd)) { Out-Err "前台切换失败:「$($ws[0].title)」没到前台,动作已取消" }
+    Focus-Content ([string]$A.window)
+    if (-not $A.clipReady) { Set-ClipboardText $textValue }
+    Start-Sleep -Milliseconds 600
+    [System.Windows.Forms.SendKeys]::SendWait('^v')
+    Start-Sleep -Milliseconds 200
+    $via = if ($A.clipReady) { 'clipboard(host)' } else { 'clipboard(ps)' }
+    @{ ok = $true; action = 'type'; window = $ws[0].title; chars = $textValue.Length; via = $via } | ConvertTo-Json -Compress
+  }
+
+  'key' {
+    if ($mode -eq 'background') {
+      if (-not $A.window) { Out-Err '后台 key 需要 window(可配 ref 指定控件)' }
+      $h = [IntPtr]::Zero
+      if ($A.ref) {
+        try { $el = Get-TargetElement ([string]$A.window) ([string]$A.ref) } catch { Out-Err $_.Exception.Message }
+        $h = [IntPtr]$el.Current.NativeWindowHandle
+      }
+      if ($h -eq [IntPtr]::Zero -or -not [DS.Dsk]::IsWindow($h)) {
+        $ws = Find-WindowHwnd ([string]$A.window)
+        if ($ws.Count -eq 0) { Out-Err "没找到窗口「$($A.window)」" }
+        $h = [IntPtr]$ws[0].hwnd
+      }
+      $raw = [string]$A.keysRaw
+      if (-not $raw) { $raw = [string]$A.keys }
+      $parts = @($raw.Split('+') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+      $mods = New-Object System.Collections.ArrayList
+      $main = $null
+      foreach ($p in $parts) {
+        $pl = $p.ToLower()
+        if ($pl -eq 'ctrl' -or $pl -eq 'control') { [void]$mods.Add(0x11) }
+        elseif ($pl -eq 'shift') { [void]$mods.Add(0x10) }
+        elseif ($pl -eq 'alt') { [void]$mods.Add(0x12) }
+        elseif ($pl -eq 'win' -or $pl -eq 'meta') { Out-Err '后台 key 不支持 win 键——用 mode=takeover' }
+        else { $main = $p }
+      }
+      if (-not $main) { Out-Err 'key 需要一个主键,如 enter / esc / ctrl+a' }
+      try { $vk = Get-Vk $main } catch { Out-Err $_.Exception.Message }
+      foreach ($m in $mods) { [void][DS.Dsk]::PostMessage($h, 0x0100, [IntPtr]$m, [IntPtr]1) }
+      [void][DS.Dsk]::PostMessage($h, 0x0100, [IntPtr]$vk, [IntPtr]1)
+      [void][DS.Dsk]::PostMessage($h, 0x0101, [IntPtr]$vk, [IntPtr]0xC0000001)
+      if ($mods.Count -eq 0 -and $main.Length -eq 1) {
+        [void][DS.Dsk]::PostMessage($h, 0x0102, [IntPtr]([int][char]$main), [IntPtr]1)
+      }
+      for ($i = $mods.Count - 1; $i -ge 0; $i--) { [void][DS.Dsk]::PostMessage($h, 0x0101, [IntPtr]$mods[$i], [IntPtr]0xC0000001) }
+      @{ ok = $true; action = 'key'; via = 'postmessage'; window = [string]$A.window; keys = $raw; hwnd = $h.ToInt64() } | ConvertTo-Json -Compress
+      return
+    }
+
+    if (-not $A.window) { Out-Err 'key 需要 window 参数' }
+    $ws = Find-WindowHwnd ([string]$A.window)
+    if ($ws.Count -eq 0) { Out-Err "没找到窗口「$($A.window)」" }
+    if (-not (Focus-Window $ws[0].hwnd)) { Out-Err "前台切换失败:「$($ws[0].title)」没到前台,按键已取消" }
+    Focus-Content ([string]$A.window)
+    [System.Windows.Forms.SendKeys]::SendWait([string]$A.keys)
+    @{ ok = $true; action = 'key'; window = $ws[0].title; keys = $A.keys } | ConvertTo-Json -Compress
+  }
+
+  'scroll' {
+    $amount = if ($null -ne $A.amount) { [int]$A.amount } else { -3 }
+    if ($null -eq $A.x -or $null -eq $A.y) { Out-Err 'scroll 需要 x,y(滚轮落点屏幕坐标)' }
+    if ($mode -eq 'background') {
+      $pt = New-Object DS.POINT
+      $pt.X = [int]$A.x; $pt.Y = [int]$A.y
+      $h = [IntPtr]::Zero
+      if ($A.window) {
+        $ws = Find-WindowHwnd ([string]$A.window)
+        if ($ws.Count -eq 0) { Out-Err "没找到窗口「$($A.window)」" }
+        $h = [IntPtr]$ws[0].hwnd
+      } else {
+        $h = [DS.Dsk]::WindowFromPoint($pt)
+      }
+      if ($h -eq [IntPtr]::Zero) { Out-Err "坐标($($A.x),$($A.y))上没有窗口" }
+      $wp = [IntPtr]([int64]$amount * 120 * 65536)
+      $lp = Make-XY ([int]$A.x) ([int]$A.y)
+      $okMsg = [DS.Dsk]::PostMessage($h, 0x020A, $wp, $lp)
+      if (-not $okMsg) { Out-Err ("PostMessage 滚轮失败(错误 " + [Runtime.InteropServices.Marshal]::GetLastWin32Error() + ")") }
+      @{ ok = $true; action = 'scroll'; via = 'postmessage'; window = if ($A.window) { [string]$A.window } else { $null }; at = "$($A.x),$($A.y)"; amount = $amount } | ConvertTo-Json -Compress
+      return
+    }
+
+    $orig = New-Object DS.POINT
+    $hasOrig = [DS.Dsk]::GetCursorPos([ref]$orig)
+    [void][DS.Dsk]::SetCursorPos([int]$A.x, [int]$A.y)
+    Start-Sleep -Milliseconds 80
+    [DS.Dsk]::mouse_event([DS.Dsk]::WHEEL, 0, 0, [uint32]([int]($amount * 120)), [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 40
+    if ($hasOrig) { [void][DS.Dsk]::SetCursorPos($orig.X, $orig.Y) }
+    @{ ok = $true; action = 'scroll'; via = 'wheel'; at = "$($A.x),$($A.y)"; amount = $amount } | ConvertTo-Json -Compress
+  }
+
+  'shot' {
+    $targetPath = [string]$A.path
+    if (-not $targetPath) { Out-Err 'shot 需要 path' }
+    $sx = 0; $sy = 0; $sw = 0; $sh = 0; $hwnd = [IntPtr]::Zero
+    if ($A.window) {
+      $substr = [string]$A.window
+      $found = New-Object System.Collections.ArrayList
+      $cb = [DS.EnumProc]{ param($hh, $l)
+        if ([DS.Dsk]::IsWindowVisible($hh)) {
+          $sb = New-Object System.Text.StringBuilder 512
+          [DS.Dsk]::GetWindowText($hh, $sb, 512) | Out-Null
+          if ($sb.ToString().ToLower().Contains($substr.ToLower())) { [void]$found.Add($hh) }
+        }
+        return $true
+      }
+      [DS.Dsk]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null
+      if ($found.Count -eq 0) { Out-Err "没找到窗口「$($A.window)」" }
+      if ([DS.Dsk]::IsIconic($found[0])) { Out-Err "「$($A.window)」已最小化,截不到画面——先恢复窗口再截" }
+      $hwnd = [IntPtr]$found[0]
+      $r = New-Object DS.RECT
+      [void][DS.Dsk]::GetWindowRect($hwnd, [ref]$r)
+      $sx = $r.L; $sy = $r.T; $sw = $r.R - $r.L; $sh = $r.B - $r.T
+    } else {
+      $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
+      $sx = $vs.X; $sy = $vs.Y; $sw = $vs.Width; $sh = $vs.Height
+    }
+    if ($sw -le 0 -or $sh -le 0) { Out-Err '截图区域无效(宽高<=0,窗口可能最小化)' }
+    $bmp = New-Object System.Drawing.Bitmap $sw, $sh
+    try {
+      $g = [System.Drawing.Graphics]::FromImage($bmp)
+      try {
+        if ($A.window) {
+          $hdc = $g.GetHdc()
+          try { [void][DS.Dsk]::PrintWindow($hwnd, $hdc, 2) } finally { $g.ReleaseHdc($hdc) }
+        } else {
+          $g.CopyFromScreen($sx, $sy, 0, 0, $bmp.Size)
+        }
+      } finally { $g.Dispose() }
+      $bmp.Save($targetPath, [System.Drawing.Imaging.ImageFormat]::Png)
+    } finally { $bmp.Dispose() }
+    @{ ok = $true; action = 'shot'; path = $targetPath; size = "${sw}x${sh}" } | ConvertTo-Json -Compress
+  }
+
+  default {
+    Out-Err "未知动作「$($A.action)」。可用:list_windows / tree / click / type / key / scroll / shot"
+  }
+}
+}
+
+function Invoke-Safe([object]$A) {
+  $json = $null
+  try {
+    $out = @(Invoke-Action $A)
+    if ($out.Count -gt 0) { $json = [string]$out[$out.Count - 1] }
+    else { $json = '{"ok":false,"error":"动作没有返回结果"}' }
+  } catch {
+    $json = @{ ok = $false; error = $_.Exception.Message } | ConvertTo-Json -Compress
+  }
+  [Console]::Out.WriteLine($json)
+  [Console]::Out.Flush()
+}
+
+if ($Worker) {
+  # 常驻模式:一行请求 JSON,一行响应 JSON;stdin 关闭即退出
+  # Node 写进来的是 UTF-8 字节,不能走 [Console]::In(PS5.1 会按控制台 OEM 代码页解码,中文变乱码);
+  # 直接包一层 UTF-8 StreamReader 读标准输入。
+  $stdinReader = [System.IO.StreamReader]::new([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)
+  while ($true) {
+    $line = $stdinReader.ReadLine()
+    if ($null -eq $line) { break }
+    if (-not $line.Trim()) { continue }
+    try { $req = $line | ConvertFrom-Json } catch {
+      [Console]::Out.WriteLine((@{ ok = $false; error = "请求不是合法 JSON: $($_.Exception.Message)" } | ConvertTo-Json -Compress))
+      [Console]::Out.Flush()
+      continue
+    }
+    if ($null -eq $req) {
+      [Console]::Out.WriteLine('{"ok":false,"error":"请求是空的"}')
+      [Console]::Out.Flush()
+      continue
+    }
+    Invoke-Safe $req
+  }
+  exit 0
+}
+
+$A = [System.IO.File]::ReadAllText($JsonFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+Invoke-Safe $A

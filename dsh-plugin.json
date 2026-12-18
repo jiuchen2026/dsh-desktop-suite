@@ -1,0 +1,24 @@
+{
+  "$schema": "https://raw.githubusercontent.com/T-Auto/dsh-std/8a15541117cb3c13ddb8f2468308691b6051d162/packages/manifest/schema/dsh-plugin-0.15.schema.json",
+  "manifestVersion": "0.15",
+  "id": "dsh-desktop-suite.local",
+  "name": "dsh-desktop-suite",
+  "version": "0.5.0",
+  "license": "MIT",
+  "description": "自研桌面控制套件:动鼠标键盘前先问用户在当前桌面(后台/接管)还是隐藏桌面工作;list_windows / tree / click / type / key / scroll / shot / launch / close / list_desktops,原生 C# 辅助 + PowerShell 常驻 worker,零依赖",
+  "facets": {
+    "host": { "entry": "lib/index.js", "apiVersion": "v1alpha1" }
+  },
+  "requires": {
+    "contracts": [{ "apiVersion": "tools.dsh/v1alpha1", "kind": "Tool" }]
+  },
+  "permissions": [],
+  "contributes": {
+    "x-display": [
+      {
+        "title": "dsh-desktop-suite",
+        "description": "桌面控制套件:一个工具管齐窗口枚举、控件树、点击、输入、按键、滚轮、截图;要用鼠标键盘前先问用户在当前桌面后台、接管还是隐藏桌面"
+      }
+    ]
+  }
+}

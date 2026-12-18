@@ -1,0 +1,10 @@
+# dsh-desktop-suite 的 bundle patch —— 把「桌面控制套件」挂进 DSH 配置树
+#
+#   insert: 往配置树里加一行 entry
+#   id:     这一行的唯一标识
+#   name:   'dsh-desktop-suite' 解析到本包入口 lib/index.js(宿主半侧)
+
+- insert:
+    - id: desktop-suite
+      name: 'dsh-desktop-suite'
+      config: {}

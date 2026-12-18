@@ -1,0 +1,279 @@
+﻿// dsh-desktop-suite · DesktopSuite.cs
+// 预编译的 Win32 / UIA 热路径(由 lib/native/build.ps1 编译成 DesktopSuite.dll)。
+// 没有 DLL 时 PowerShell 脚本会用 Add-Type 从本文件现场编译兜底,功能一样。
+// 只依赖 .NET Framework 4.x 与 Windows 自带的 UIAutomationClient / UIAutomationTypes / WindowsBase。
+
+using System;
+using System.Text;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Diagnostics;
+using System.Windows.Automation;
+
+namespace DS {
+  public struct RECT { public int L, T, R, B; }
+  public struct POINT { public int X, Y; }
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+
+  public class WinInfo {
+    public long hwnd { get; set; }
+    public string title { get; set; }
+    public string rect { get; set; }
+    public uint pid { get; set; }
+    public string process { get; set; }
+    public bool iconic { get; set; }
+    public bool foreground { get; set; }
+  }
+
+  // ── 当前桌面:窗口枚举、PostMessage、鼠标键盘、剪贴板 ──
+  public static class Dsk {
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+    public const int SW_RESTORE = 9;
+    [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
+    public const uint LEFTDOWN = 0x02, LEFTUP = 0x04, WHEEL = 0x0800, KEYUP = 0x02;
+    [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr h, ref POINT p);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, string l, uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll")] public static extern bool OpenClipboard(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool EmptyClipboard();
+    [DllImport("user32.dll")] public static extern IntPtr SetClipboardData(uint fmt, IntPtr data);
+    [DllImport("user32.dll")] public static extern bool CloseClipboard();
+    [DllImport("kernel32.dll")] public static extern IntPtr GlobalAlloc(uint flags, UIntPtr bytes);
+    [DllImport("kernel32.dll")] public static extern IntPtr GlobalLock(IntPtr h);
+    [DllImport("kernel32.dll")] public static extern bool GlobalUnlock(IntPtr h);
+    public const uint CF_UNICODETEXT = 13, GMEM_MOVEABLE = 0x0002;
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int val, int size);
+
+    // 窗口枚举整个在 C# 里跑,不再每个窗口回调进 PowerShell/起 Get-Process
+    public static List<WinInfo> ListWindows() {
+      var list = new List<WinInfo>();
+      IntPtr fg = GetForegroundWindow();
+      EnumWindows((h, l) => {
+        if (!IsWindowVisible(h)) return true;
+        int cloaked = 0;
+        try { DwmGetWindowAttribute(h, 14, out cloaked, 4); } catch { }
+        if (cloaked != 0) return true;
+        var sb = new StringBuilder(512);
+        GetWindowText(h, sb, 512);
+        string t = sb.ToString();
+        if (string.IsNullOrEmpty(t)) return true;
+        RECT r;
+        GetWindowRect(h, out r);
+        uint wp = 0;
+        GetWindowThreadProcessId(h, out wp);
+        string pn = "";
+        try { pn = Process.GetProcessById((int)wp).ProcessName; } catch { }
+        list.Add(new WinInfo {
+          hwnd = h.ToInt64(), title = t,
+          rect = r.L + "," + r.T + "," + (r.R - r.L) + "x" + (r.B - r.T),
+          pid = wp, process = pn, iconic = IsIconic(h), foreground = h == fg
+        });
+        return true;
+      }, IntPtr.Zero);
+      return list;
+    }
+  }
+
+  // ── 隐藏桌面:创建/打开桌面、在指定桌面起进程 ──
+  public static class Hid {
+    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+    public struct STARTUPINFO {
+      public int cb; public string lpReserved; public string lpDesktop; public string lpTitle;
+      public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+      public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+    }
+    [StructLayout(LayoutKind.Sequential)] public struct PI { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+    // 回调参数必须显式 LPWStr/Unicode:默认按 ANSI 封送会把桌面名截成首字母(Default→D,dsh-work→d)
+    [UnmanagedFunctionPointer(CallingConvention.StdCall, CharSet=CharSet.Unicode)]
+    public delegate bool EnumDeskProc([MarshalAs(UnmanagedType.LPWStr)] string name, IntPtr l);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern IntPtr CreateDesktop(string name, IntPtr dev, IntPtr dm, int flags, uint access, IntPtr sa);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern IntPtr OpenDesktop(string name, int flags, bool inherit, uint access);
+    [DllImport("user32.dll", SetLastError=true)] public static extern bool CloseDesktop(IntPtr h);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool CreateProcess(string app, StringBuilder cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string cwd, ref STARTUPINFO si, out PI pi);
+    [DllImport("kernel32.dll")] public static extern uint WaitForSingleObject(IntPtr h, uint ms);
+    [DllImport("kernel32.dll")] public static extern bool GetExitCodeProcess(IntPtr h, out uint code);
+    [DllImport("kernel32.dll")] public static extern bool TerminateProcess(IntPtr h, uint code);
+    [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern IntPtr CreateFile(string name, uint access, uint share, IntPtr sa, uint disp, uint flags, IntPtr template);
+    [DllImport("kernel32.dll")] public static extern bool SetHandleInformation(IntPtr h, uint mask, uint flags);
+    [DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int nStdHandle);
+    [DllImport("user32.dll")] public static extern IntPtr GetProcessWindowStation();
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool EnumDesktops(IntPtr h, EnumDeskProc cb, IntPtr l);
+    public const uint ACCESS = 0x10000000;
+    public const uint INFINITE = 0xFFFFFFFF;
+
+    public static IntPtr Ensure(string name, bool create) {
+      IntPtr h = OpenDesktop(name, 0, false, ACCESS);
+      if (h != IntPtr.Zero || !create) return h;
+      return CreateDesktop(name, IntPtr.Zero, IntPtr.Zero, 0, ACCESS, IntPtr.Zero);
+    }
+    public static PI Spawn(string desk, string exe, string cmd, string cwd, bool redirect, string outPath, string errPath) {
+      if (string.IsNullOrEmpty(exe)) exe = null;
+      if (string.IsNullOrEmpty(cwd)) cwd = null;
+      IntPtr hIn = IntPtr.Zero, hOut = IntPtr.Zero, hErr = IntPtr.Zero;
+      STARTUPINFO si = new STARTUPINFO(); si.cb = Marshal.SizeOf(typeof(STARTUPINFO)); si.lpDesktop = desk;
+      if (redirect) {
+        // STARTF_USESTDHANDLES 要求三个句柄都有效:缺 stdin 时 powershell 等控制台子进程会启动即退
+        hIn = CreateFile("NUL", 0x80000000, 7, IntPtr.Zero, 3, 0x80, IntPtr.Zero);
+        hOut = CreateFile(outPath, 0x40000000, 7, IntPtr.Zero, 2, 0x80, IntPtr.Zero);
+        hErr = CreateFile(errPath, 0x40000000, 7, IntPtr.Zero, 2, 0x80, IntPtr.Zero);
+        if (hIn == new IntPtr(-1) || hOut == new IntPtr(-1) || hErr == new IntPtr(-1)) throw new Exception("CreateFile failed " + Marshal.GetLastWin32Error());
+        SetHandleInformation(hIn, 1, 1); SetHandleInformation(hOut, 1, 1); SetHandleInformation(hErr, 1, 1);
+        si.dwFlags = 0x100; si.hStdInput = hIn; si.hStdOutput = hOut; si.hStdError = hErr;
+      }
+      PI pi; var sb = new StringBuilder(cmd);
+      // 不重定向时沿用原型的 flags=0(带 console):CREATE_NO_WINDOW / DETACHED 会让
+      // powershell -STA WinForms 等程序启动即退;管道由调用方 stdio:ignore + resultFile 解耦
+      uint flags = redirect ? 0x08000000u : 0u;
+      bool ok = CreateProcess(exe, sb, IntPtr.Zero, IntPtr.Zero, redirect, flags, IntPtr.Zero, cwd, ref si, out pi);
+      if (hIn != IntPtr.Zero) CloseHandle(hIn);
+      if (hOut != IntPtr.Zero) CloseHandle(hOut);
+      if (hErr != IntPtr.Zero) CloseHandle(hErr);
+      if (!ok) throw new Exception("CreateProcess failed " + Marshal.GetLastWin32Error());
+      return pi;
+    }
+
+    // 隐藏桌面常驻 worker:把它自己的 stdin/stdout/stderr 直接交给子进程继承,
+    // 等于把 Node 的逐行 JSON 管道原样接到隐藏桌面里的 act.ps1 -Worker 上。
+    // hidden.ps1 自己只负责等这个 worker 退出(worker 退 → 桌面句柄放开)。
+    public static PI SpawnInheritStdio(string desk, string cmd, string cwd) {
+      if (string.IsNullOrEmpty(cwd)) cwd = null;
+      STARTUPINFO si = new STARTUPINFO(); si.cb = Marshal.SizeOf(typeof(STARTUPINFO)); si.lpDesktop = desk;
+      si.dwFlags = 0x100;
+      si.hStdInput = GetStdHandle(-10);
+      si.hStdOutput = GetStdHandle(-11);
+      si.hStdError = GetStdHandle(-12);
+      PI pi; var sb = new StringBuilder(cmd);
+      bool ok = CreateProcess(null, sb, IntPtr.Zero, IntPtr.Zero, true, 0, IntPtr.Zero, cwd, ref si, out pi);
+      if (!ok) throw new Exception("CreateProcess failed " + Marshal.GetLastWin32Error());
+      return pi;
+    }
+
+    public static List<string> Desktops() {
+      var o = new List<string>();
+      EnumDesktops(GetProcessWindowStation(), (n, l) => { o.Add(n); return true; }, IntPtr.Zero);
+      return o;
+    }
+  }
+
+  // ── UIA 控件树:整棵遍历在 C# 里完成,不再每个节点回调 PowerShell ──
+  public class UiaNode {
+    public string @ref { get; set; }
+    public string name { get; set; }
+    public string type { get; set; }
+    public string rect { get; set; }
+    public string patterns { get; set; }
+    public bool off { get; set; }
+    public bool enabled { get; set; }
+    public bool focusable { get; set; }
+  }
+
+  public class TreeResult {
+    public bool ok { get; set; }
+    public string error { get; set; }
+    public string window { get; set; }
+    public long hwnd { get; set; }
+    public int count { get; set; }
+    public List<UiaNode> nodes { get; set; }
+  }
+
+  public static class Uia {
+    public static TreeResult Tree(string substr, int maxDepth, int maxNodes, string query) {
+      TreeResult result = new TreeResult();
+      result.nodes = new List<UiaNode>();
+      try {
+        AutomationElement root = AutomationElement.RootElement;
+        Condition cond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window);
+        AutomationElementCollection wins = root.FindAll(TreeScope.Children, cond);
+        AutomationElement target = null;
+        string needle = substr.ToLower();
+        foreach (AutomationElement w in wins) {
+          string wn = null;
+          try { wn = w.Current.Name; } catch { }
+          if (!string.IsNullOrEmpty(wn) && wn.ToLower().Contains(needle)) { target = w; break; }
+        }
+        if (target == null) {
+          result.error = "没找到标题含「" + substr + "」的窗口";
+          return result;
+        }
+        string q = string.IsNullOrEmpty(query) ? null : query.ToLower();
+        Walk(target, 1, "", maxDepth, maxNodes, q, result.nodes);
+        result.window = target.Current.Name;
+        result.hwnd = new IntPtr(target.Current.NativeWindowHandle).ToInt64();
+        result.count = result.nodes.Count;
+        result.ok = true;
+      } catch (Exception ex) {
+        result.error = ex.Message;
+      }
+      return result;
+    }
+
+    private static void Walk(AutomationElement el, int depth, string prefix, int maxDepth, int maxNodes, string query, List<UiaNode> rows) {
+      if (depth > maxDepth || rows.Count >= maxNodes) return;
+      AutomationElementCollection kids;
+      try { kids = el.FindAll(TreeScope.Children, Condition.TrueCondition); }
+      catch { return; }
+      int i = 0;
+      foreach (AutomationElement k in kids) {
+        i++;
+        if (rows.Count >= maxNodes) return;
+        AutomationElement.AutomationElementInformation c;
+        try { c = k.Current; } catch { continue; }
+        System.Windows.Rect r;
+        try { r = c.BoundingRectangle; } catch { r = System.Windows.Rect.Empty; }
+        string rf = prefix.Length == 0 ? i.ToString() : prefix + "." + i;
+        bool hit = true;
+        if (query != null) {
+          string kn = c.Name;
+          hit = !string.IsNullOrEmpty(kn) && kn.ToLower().Contains(query);
+        }
+        if (hit) {
+          string rectStr = "";
+          if (!r.IsEmpty) rectStr = string.Format("{0},{1},{2}x{3}", (int)r.X, (int)r.Y, (int)r.Width, (int)r.Height);
+          string pats = "";
+          try {
+            AutomationPattern[] pl = k.GetSupportedPatterns();
+            if (pl != null && pl.Length > 0) {
+              var names = new List<string>();
+              foreach (AutomationPattern p in pl) {
+                string pn = p.ProgrammaticName ?? "";
+                const string suffix = "PatternIdentifiers.Pattern";
+                if (pn.EndsWith(suffix)) pn = pn.Substring(0, pn.Length - suffix.Length);
+                names.Add(pn);
+              }
+              pats = string.Join(",", names.ToArray());
+            }
+          } catch { }
+          UiaNode node = new UiaNode();
+          node.@ref = rf;
+          try { node.name = c.Name; } catch { node.name = ""; }
+          try {
+            string tn = c.ControlType.ProgrammaticName ?? "";
+            node.type = tn.Replace("ControlType.", "");
+          } catch { node.type = ""; }
+          node.rect = rectStr;
+          node.patterns = pats;
+          try { node.off = c.IsOffscreen; } catch { }
+          try { node.enabled = c.IsEnabled; } catch { }
+          try { node.focusable = c.IsKeyboardFocusable; } catch { }
+          rows.Add(node);
+        }
+        Walk(k, depth + 1, rf, maxDepth, maxNodes, query, rows);
+      }
+    }
+  }
+}
