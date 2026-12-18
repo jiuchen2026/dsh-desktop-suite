@@ -2,7 +2,7 @@
 
 给 DSH 写的 Windows 桌面控制套件。一个工具 `desktop_suite`,管齐窗口枚举、控件树、点击、输入、按键、滚轮、截图、启动与关闭进程。凡是会动鼠标键盘、会起程序的调用,插件都先问用户去哪做——当前桌面后台、当前桌面接管,还是独立隐藏桌面——不替用户默认。
 
-## 用前先问去处(0.3.0 起)
+## 动鼠标键盘前先选位置(0.3.0 起)
 
 `click` / `type` / `key` / `scroll` / `launch` 这五个动作,既没传 `mode` 也没传 `desktop` 时会被拦下,返回一段选项文本,由模型调 `ask_user_question` 询问。用户选完,带着明确选择重试:
 
@@ -14,7 +14,7 @@
 
 读操作 `list_windows` / `list_desktops` / `tree` / `shot` 不需要先选去处。插件另向 DSH 注册一条常驻 guidance(`section:"desktop-suite-where"`,`order:"TOOLS_SDK"`,随工具可用性进出 system prompt),让每个对话里的模型都记得这条规矩。
 
-## 三种去处
+## 三种操作位置
 
 | 去处 | 怎么选 | 行为 | 适合 |
 |---|---|---|---|
@@ -79,7 +79,7 @@ pnpm install 会把中文路径的 link 写成 GBK 乱码,并把 node_modules �
 - `type` background 的 WM_SETTEXT 是整段替换,不是追加;要模拟逐字输入用 takeover。
 - `close` 用 `process.kill`(TerminateProcess);不会替应用保存文档。
 
-## type 通道(takeover,2026-12-18 定型)
+## type 的剪贴板通道
 
 - 中文一律走剪贴板 ^v:SendKeys 直发中文会被 IME 拦——丢字、`<` 变 `《`。
 - 主通道:`lib/index.js` 用 electron `clipboard.writeText`(同步完整提交),ps1 只管前台化+粘贴(`clipReady=true`);electron 不可用时兜底 ps1 内 P/Invoke HGLOBAL 写 NUL 文本。
