@@ -114,6 +114,7 @@ DSH 会把 `dsh-desktop-suite` 加进 profile 的依赖与 `dsh.profile.bundles`
 
 ## 变更记录
 
+- 0.7.2(2026-12-21):图标换成工具在用的圆角漩涡(暗核版):`assets/icon.ico` 为该 7 帧 ico(16/24/32/48/64/128/256),`assets/icon.png`(512)由同一帧放大;npm 包同步。无功能改动。
 - 0.7.1(2026-12-21):`package.json` 补 `repository` 字段指向 GitHub 仓库(目录可关联 npm 映射);`assets/icon.png` 随 npm 包发布,修 npmjs 页 README 头图;README 安装段改为 `dsh plugin add` 优先、手动接入降为备选。无功能改动。
 - 0.7.0(2026-12-20):确认策略加时效与抢占上限——距上次确认超 30 分钟重新询问(`DSH_DESKTOP_SUITE_CONSENT_TTL_MS`),接管模式连续 3 次抢鼠标键盘后重问(`DSH_DESKTOP_SUITE_TAKEOVER_REASK`),环境变量可调;补验证脚本与文档。
 - 0.6.0(2026-12-19):新增 `read`(读窗口/控件文字,provider 退化时 Name 兜底,实测 winver 与经典 MessageBox 可读)与 `invoke`(按 ref/可见名触发默认动作;托管 UIA 的 client-side provider 在本环境不可用——注册抛 NRE、Button 全退化成 Pane patterns 恒空——所以 pattern 链失败后对 Button 类走 BM_CLICK 窗口消息兜底,实测关掉 MessageBox)。顺带修聚合 read 漏掉目标控件自身文字的问题。
