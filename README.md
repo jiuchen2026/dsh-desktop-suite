@@ -71,15 +71,27 @@ background 的边界在自绘界面:Chromium/Electron/游戏对 PostMessage 与 
 - `hidden.ps1 launch` 的目标进程比脚本活得久,Node 侧用 `stdio:"ignore"`,结果写 `resultFile` 再读,避免管道被孙进程继承卡住。
 - 隐藏桌面里跑 PowerShell 用 STARTF_USESTDHANDLES + CREATE_NO_WINDOW + 重定向输出到临时文件,stdin 必须给有效 NUL 句柄;`launch` 则走原型验证过的 `flags=0`、不重定向、不继承句柄——CREATE_NO_WINDOW/DETACHED 或 STARTF_USESTDHANDLES 会让 `-STA` WinForms 启动即退。
 
-## 安装:手动接入(绕过 pnpm)
+## 安装
 
-pnpm install 会把中文路径的 link 写成 GBK 乱码,并把 node_modules 里的包搬进 .ignored(2026-12-18 事故的根源)。安装与升级按五步:
+从 npm 装(推荐):
+
+```
+dsh plugin add dsh-desktop-suite
+```
+
+DSH 会把 `dsh-desktop-suite` 加进 profile 的依赖与 `dsh.profile.bundles`,重启 DSH 或重载插件后 `desktop_suite` 出现在工具表。刚发布的版本如果没被解析到,显式带上版本号就行:`dsh plugin add dsh-desktop-suite@0.7.1`。插件带 `os: ["win32"]`,只支持 Windows;零 npm 依赖。
+
+### 手动接入(备选)
+
+网络或镜像装不上时,或者要挂本地源码调试,可以手动接入:
 
 1. 源码:`git clone https://github.com/jiuchen2026/dsh-desktop-suite.git`(放到任意不含中文与空格的路径)
 2. profile `package.json` 的 dependencies 里加 `"dsh-desktop-suite": "link:<克隆路径>"`(UTF-8)
 3. profile `package.json` 的 `dsh.profile.bundles` 数组里加 `"dsh-desktop-suite"`——依赖装上只算装了,进名单才装配
 4. 建 junction:`node_modules\dsh-desktop-suite` → 源码目录
 5. 重启 DSH 或重载插件,`desktop_suite` 出现在工具表
+
+手动 `link:` 接入时,克隆路径含中文的旧版 pnpm 曾把 link 写成 GBK 乱码、把包搬进 `.ignored`(2026-12-18 事故的根源);从 npm 装的正常路径不走这一步。
 
 ## 已知限制
 
@@ -102,6 +114,8 @@ pnpm install 会把中文路径的 link 写成 GBK 乱码,并把 node_modules �
 
 ## 变更记录
 
+- 0.7.1(2026-12-21):`package.json` 补 `repository` 字段指向 GitHub 仓库(目录可关联 npm 映射);`assets/icon.png` 随 npm 包发布,修 npmjs 页 README 头图;README 安装段改为 `dsh plugin add` 优先、手动接入降为备选。无功能改动。
+- 0.7.0(2026-12-20):确认策略加时效与抢占上限——距上次确认超 30 分钟重新询问(`DSH_DESKTOP_SUITE_CONSENT_TTL_MS`),接管模式连续 3 次抢鼠标键盘后重问(`DSH_DESKTOP_SUITE_TAKEOVER_REASK`),环境变量可调;补验证脚本与文档。
 - 0.6.0(2026-12-19):新增 `read`(读窗口/控件文字,provider 退化时 Name 兜底,实测 winver 与经典 MessageBox 可读)与 `invoke`(按 ref/可见名触发默认动作;托管 UIA 的 client-side provider 在本环境不可用——注册抛 NRE、Button 全退化成 Pane patterns 恒空——所以 pattern 链失败后对 Button 类走 BM_CLICK 窗口消息兜底,实测关掉 MessageBox)。顺带修聚合 read 漏掉目标控件自身文字的问题。
 - 0.5.0(2026-12-18):三项提速。① 预编译程序集 `lib/native/DesktopSuite.dll`(`DesktopSuite.cs` + `build.ps1`),UIA `tree`、窗口枚举、隐藏桌面 `CreateProcess`、桌面枚举搬进 C#;② 隐藏桌面改为每桌面按需常驻 worker(`hidden.ps1` 的 `worker` 动作),热态 `tree` 由约 1 秒降到 1–4ms、`shot` 约 80ms,首个动作约 0.75 秒;③ 修 CLR 网络位置程序集加载失败导致回退现场编译的问题(改为字节加载,0x80131515),修 UIA 首次 C# 遍历约 1.2 秒的冷启动(启动时 PowerShell 预热 RootElement);顺带修 `list_desktops` 桌面名只显示首字母(`EnumDeskProc` Unicode 封送)与 worker stdin UTF-8 读中文乱码;版本号、清单与 README 同步。
 - 0.4.0(2026-12-18):`act.ps1` 新增 `-Worker` 常驻模式(逐行 JSON 协议、异常统一转 `{ok:false,error}` 不退出);Node 侧加 `ActWorker`(预启动、串行队列、超时重置、闲置回收、崩溃自动重启);当前桌面 list_windows/tree/click/type/key/scroll 从每次约 475ms 降到 worker 内 15–26ms;顺带修 tree 的 `count` 在嵌套函数里恒为 0;版本号、清单与 README 同步。
