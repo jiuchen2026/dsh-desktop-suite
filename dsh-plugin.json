@@ -3,7 +3,7 @@
   "manifestVersion": "0.15",
   "id": "dsh-desktop-suite.local",
   "name": "dsh-desktop-suite",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "license": "MIT",
   "description": "自研桌面控制套件:list_windows / tree / read / invoke / click / type / key / scroll / shot / launch / close / list_desktops,原生 C# 辅助 + PowerShell 常驻 worker,零 npm 依赖",
   "facets": {

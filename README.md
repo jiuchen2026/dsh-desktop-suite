@@ -14,7 +14,15 @@
 | 当前桌面·接管 | `mode:"takeover"` | 真实鼠标键盘,会抢前台;只在用户明确选了这个才用 |
 | 隐藏桌面 | `desktop:"dsh-work"`(或用户指定的名字) | 在独立非输入桌面里后台新开/操作,不打扰当前桌面 |
 
+确认不是一次性的,三条规则让它持续有效(0.7.0 起):
+
+1. **时效**:距上次确认超过 30 分钟,下一次 `click`/`type`/`key`/`scroll`/`launch` 会重新弹选择。可用环境变量 `DSH_DESKTOP_SUITE_CONSENT_TTL_MS` 调整。
+2. **抢占上限**:接管模式连续 3 次抢你的鼠标键盘后,下一次会先弹「继续接管 / 换后台 / 换隐藏桌面」。可用 `DSH_DESKTOP_SUITE_TAKEOVER_REASK` 调整次数。
+3. **模式升级**:从后台切到接管,视为新的授权,重新确认;切回更轻的模式则不打扰。
+
 读操作 `list_windows` / `list_desktops` / `tree` / `shot` 不需要先选去处。插件另向 DSH 注册一条常驻 guidance(`section:"desktop-suite-where"`,`order:"TOOLS_SDK"`,随工具可用性进出 system prompt),让每个对话里的模型都记得这条规矩。
+
+两个常驻 PowerShell worker 各占约 80MB 内存换毫秒级响应;要自动回收可设 `DSH_DESKTOP_SUITE_IDLE_MS` 为正数毫秒。
 
 ## 三种执行位置
 
