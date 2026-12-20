@@ -1,6 +1,6 @@
 {
   "name": "dsh-desktop-suite",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "description": "自研桌面控制套件:动鼠标键盘前先问用户在当前桌面(后台/接管)还是隐藏桌面工作,窗口枚举、UIA 控件树、点击输入、截图,统一一个工具;原生 C# 热路径 + 当前/隐藏桌面常驻 worker,零 npm 依赖",
   "repository": {
     "type": "git",

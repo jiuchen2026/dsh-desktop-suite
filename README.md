@@ -114,6 +114,7 @@ DSH 会把 `dsh-desktop-suite` 加进 profile 的依赖与 `dsh.profile.bundles`
 
 ## 变更记录
 
+- 0.7.3(2026-12-21):`assets/icon.png`(512)改用高清源重出——`_vortex_enlarge_samples/大漩涡放大-预览512.png` 加 20% 圆角遮罩(4x 超采样),不再由 256 帧放大;`assets/icon.ico` 不变(暗核版 7 帧)。无功能改动。
 - 0.7.2(2026-12-21):图标换成工具在用的圆角漩涡(暗核版):`assets/icon.ico` 为该 7 帧 ico(16/24/32/48/64/128/256),`assets/icon.png`(512)由同一帧放大;npm 包同步。无功能改动。
 - 0.7.1(2026-12-21):`package.json` 补 `repository` 字段指向 GitHub 仓库(目录可关联 npm 映射);`assets/icon.png` 随 npm 包发布,修 npmjs 页 README 头图;README 安装段改为 `dsh plugin add` 优先、手动接入降为备选。无功能改动。
 - 0.7.0(2026-12-20):确认策略加时效与抢占上限——距上次确认超 30 分钟重新询问(`DSH_DESKTOP_SUITE_CONSENT_TTL_MS`),接管模式连续 3 次抢鼠标键盘后重问(`DSH_DESKTOP_SUITE_TAKEOVER_REASK`),环境变量可调;补验证脚本与文档。
