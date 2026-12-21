@@ -30,7 +30,7 @@
 | 窗口截图(PrintWindow) | 80–90 ms |
 | 冷启动(首次动作) | ~0.5 s |
 
-## 执行位置前置确认(0.3.0 起)
+## 安全模型:授权先于动作(0.3.0 起)
 
 `click` / `type` / `key` / `scroll` / `launch` 这五个动作,既没传 `mode` 也没传 `desktop` 时会被拦下,返回一段选项文本,由模型调 `ask_user_question` 询问。用户选完,带着明确选择重试:
 
@@ -40,13 +40,17 @@
 | 当前桌面·接管 | `mode:"takeover"` | 真实鼠标键盘,会抢前台;只在用户明确选了这个才用 |
 | 隐藏桌面 | `desktop:"dsh-work"`(或用户指定的名字) | 在独立非输入桌面里后台新开/操作,不打扰当前桌面 |
 
-确认不是一次性的,三条规则让它持续有效(0.7.0 起):
-
-1. **时效**:距上次确认超过 30 分钟,下一次 `click`/`type`/`key`/`scroll`/`launch` 会重新弹选择。可用环境变量 `DSH_DESKTOP_SUITE_CONSENT_TTL_MS` 调整。
-2. **抢占上限**:接管模式连续 3 次抢你的鼠标键盘后,下一次会先弹「继续接管 / 换后台 / 换隐藏桌面」。可用 `DSH_DESKTOP_SUITE_TAKEOVER_REASK` 调整次数。
-3. **模式升级**:从后台切到接管,视为新的授权,重新确认;切回更轻的模式则不打扰。
+确认一次,整个会话有效(0.11.1 起):不再 30 分钟过期、不设抢占重问——授权一次后,后续会动鼠标键盘的动作直接执行,不反复打断你;插件卸载或 DSH 重启后重新确认。从后台切到接管仍视为新的授权:更重的动作,要更明确的同意。
 
 读操作 `list_windows` / `list_desktops` / `tree` / `shot` 不需要先选去处。插件另向 DSH 注册一条常驻 guidance(`section:"desktop-suite-where"`,`order:"TOOLS_SDK"`,随工具可用性进出 system prompt),让每个对话里的模型都记得这条规矩。
+
+### 提交类动作的一次授权(0.11.3 起)
+
+订单、支付这类有真实世界后果的操作,与「去哪执行」分开授权——确认过去处,不等于同意下单。
+
+- **拦截范围**:`type` 写入明确的下单/支付文字(提交订单、立即购买、确认支付、去结算等),`click` / `invoke` 目标控件名是提交类按钮(提交、支付、付款、下单、结算、checkout、pay now、submit 等)。
+- **流程**:首次命中即拦下,返回一段引导,由模型调 `ask_user_question` 问用户;用户同意后带 `submitOk:true` 重试,同窗口(或同隐藏桌面)的提交类动作整个任务不再拦。
+- **边界**:用户拒绝或未应答就停,换参数绕过属违规;按控件名匹配,坐标点击无法判定,不拦。
 
 两个常驻 PowerShell worker 各占约 80MB 内存换毫秒级响应;要自动回收可设 `DSH_DESKTOP_SUITE_IDLE_MS` 为正数毫秒。
 
@@ -146,6 +150,14 @@ DSH 会把 `dsh-desktop-suite` 加进 profile 的依赖与 `dsh.profile.bundles`
 
 ## 变更记录
 
+- 0.11.3(2026-12-22):提交/支付类动作一次授权——`type` 下单文字、`click`/`invoke` 提交类按钮首次执行拦截,`ask_user_question` 问过用户后带 `submitOk:true` 重试,同窗口任务内放行;修 `watch` 的 `existsSync` 未导入;清理 0.11.1 确认机制简化后的死分支引用;面板与 README 安全文案同步,变更记录补 0.8.0–0.11.2。
+- 0.11.2(2026-12-22):状态条 spawn 移到 WHERE_ACTIONS 检查通过后——纯读操作不再闪状态条。
+- 0.11.1(2026-12-22):确认机制简化为「确认一次、一直有效直到会话结束」——删除 CONSENT_TTL_MS / TAKEOVER_REASK_COUNT / TAKEOVER_REASK_WINDOW_MS 及对应环境变量;提交/付款类拦截与后台不碰剪贴板两条硬规则不变。
+- 0.11.0(2026-12-22):TOOL_DESCRIPTION 从 1288 字符压到 471(-63%),估算 token 900–1159 → 330–423;删去与 guidance 段重复的解释,安全规则保留。
+- 0.10.0(2026-12-21):batch 批量动作(序列下沉 worker 内循环,消逐步管道往返);watch 盯值(阻塞等控件文字变化,标记可终止);ListWindows 噪声窗口过滤(NVIDIA Overlay / TextInputHost / ShellExperienceHost / SearchHost / LockApp);遮挡检测(Occluded);UIA CacheRequest 加速树遍历。
+- 0.9.0(2026-12-21):桌面控制面板(client.js,React 零构建):能力总览 / 执行位置规则 / skill 指引;`GET /dsh-desktop-suite/status` 状态路由(仅回环)。
+- 0.9.2(2026-12-21):移除 course 盯课自动点击动作(无人值守自动操作的安全顾虑),改为 skills/screen-watch/SKILL.md 的 agent 编排模式——每个判断由模型做出、每一步可打断。
+- 0.8.0(2026-12-21):shot 加 `ocr:true`——Windows.Media.Ocr 离线识别图内文字,零 token,返回全文+每词坐标。
 - 0.7.3(2026-12-21):`assets/icon.png`(512)改用高清源重出——`_vortex_enlarge_samples/大漩涡放大-预览512.png` 加 20% 圆角遮罩(4x 超采样),不再由 256 帧放大;`assets/icon.ico` 不变(暗核版 7 帧)。无功能改动。
 - 0.7.2(2026-12-21):图标换成工具在用的圆角漩涡(暗核版):`assets/icon.ico` 为该 7 帧 ico(16/24/32/48/64/128/256),`assets/icon.png`(512)由同一帧放大;npm 包同步。无功能改动。
 - 0.7.1(2026-12-21):`package.json` 补 `repository` 字段指向 GitHub 仓库(目录可关联 npm 映射);`assets/icon.png` 随 npm 包发布,修 npmjs 页 README 头图;README 安装段改为 `dsh plugin add` 优先、手动接入降为备选。无功能改动。

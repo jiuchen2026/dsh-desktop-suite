@@ -30,6 +30,7 @@ window.__ModuleLoader__.load({
       ['读与看', 'tree(UIA 控件树) / read(读文字) / shot(截图,可选 OCR 识别图内文字)'],
       ['操作', 'click / type / key / scroll / invoke(触发控件默认动作)'],
       ['进阶', '后台(background) / 接管(takeover) / 隐藏桌面三种执行位置,动鼠标键盘前先问你'],
+      ['授权', '执行位置确认一次全任务有效;提交/支付类动作单独再问一次(submitOk),同任务内放行'],
     ]
 
     function Overview() {
@@ -45,7 +46,7 @@ window.__ModuleLoader__.load({
           h('div', { style: styles.note }, '长时间盯守由 agent 编排:shot+OCR 判断画面状态、按你的授权点击恢复或推进,编排方法见随包 skill「screen-watch」。每一步都经模型确认,发起后可随时对 agent 说「停」中断。')),
         h('div', { style: styles.card },
           h('h3', { style: styles.cardTitle }, '安全边界'),
-          h('div', { style: styles.note }, '只做「看、记、提醒」:不抢购、不秒杀、不碰验证码、不自动下单;提交/付款类动作内置拦截。执行位置(后台/接管/隐藏桌面)每次会话向你确认,不替你默认。')),
+          h('div', { style: styles.note }, '只做「看、记、提醒」:不抢购、不秒杀、不碰验证码、不自动下单。执行位置(后台/接管/隐藏桌面)先问你,确认一次全任务有效,不反复打断;提交/支付类动作(下单文字、提交类按钮)单独再授权一次——真实世界后果的闸门,不因确认过去处而默认打开。')),
         h('p', { style: styles.note }, '开源:GitHub 搜 ', h('span', { style: styles.accent }, 'jiuchen2026/web-automation-kit'), '(命令行内核 MIT)。'))
     }
 
