@@ -59,6 +59,19 @@ namespace DS {
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int val, int size);
 
     // 窗口枚举整个在 C# 里跑,不再每个窗口回调进 PowerShell/起 Get-Process
+    // pid→进程名缓存:进程名基本不变,枚举里重复 pid 不再逐个查(原实现每窗一次
+    // Process.GetProcessById,15 个窗口就要 ~190ms,是 list_windows 的最大开销)。
+    static Dictionary<int, string> _procNameCache = new Dictionary<int, string>();
+    static string ProcNameCached(int pid) {
+      lock (_procNameCache) {
+        string name;
+        if (_procNameCache.TryGetValue(pid, out name)) return name;
+        try { name = Process.GetProcessById(pid).ProcessName; } catch { name = ""; }
+        if (_procNameCache.Count > 1024) _procNameCache.Clear();
+        _procNameCache[pid] = name;
+        return name;
+      }
+    }
     public static List<WinInfo> ListWindows() {
       var list = new List<WinInfo>();
       IntPtr fg = GetForegroundWindow();
@@ -76,7 +89,7 @@ namespace DS {
         uint wp = 0;
         GetWindowThreadProcessId(h, out wp);
         string pn = "";
-        try { pn = Process.GetProcessById((int)wp).ProcessName; } catch { }
+        pn = ProcNameCached((int)wp);
         list.Add(new WinInfo {
           hwnd = h.ToInt64(), title = t,
           rect = r.L + "," + r.T + "," + (r.R - r.L) + "x" + (r.B - r.T),
