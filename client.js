@@ -43,9 +43,6 @@ window.__ModuleLoader__.load({
 
     function App() {
       const [st, setSt] = useState({ running: false, rounds: 0, nextClicks: 0, resumeClicks: 0, lastText: '', window: '' })
-      const [win, setWin] = useState('')
-      const [words, setWords] = useState('下一节,下一集,继续学习')
-      const [minutes, setMinutes] = useState('45')
       const [busy, setBusy] = useState(false)
       const [msg, setMsg] = useState('')
 
@@ -57,16 +54,6 @@ window.__ModuleLoader__.load({
       }
       useEffect(() => { refresh(); const t = setInterval(refresh, 2000); return () => clearInterval(t) }, [])
 
-      const start = async () => {
-        setBusy(true); setMsg('')
-        try {
-          const r = await fetch(BASE + '/course/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ window: win, nextWords: words.split(/[,，]/).map((s) => s.trim()).filter(Boolean), maxMinutes: Number(minutes) || 45 }) })
-          const d = await r.json().catch(() => ({}))
-          setMsg(d.text || (d.ok ? '盯课已启动' : d.error || '启动失败'))
-          await refresh()
-        } catch (e) { setMsg('启动失败:' + e.message) }
-        setBusy(false)
-      }
       const stop = async () => {
         setBusy(true); setMsg('')
         try {
@@ -84,17 +71,8 @@ window.__ModuleLoader__.load({
         h('p', { style: styles.subtitle }, '轮询截图 + OCR 判断播放状态,自动恢复播放、按词表切下一节,弹题即停。'),
 
         h('div', { style: styles.card },
-          h('h3', { style: styles.cardTitle }, '发起盯课'),
-          h('label', { style: styles.label }, '网课播放器窗口标题(子串)'),
-          h('input', { style: styles.input, value: win, onChange: (e) => setWin(e.target.value), placeholder: '如:继续教育学习平台' }),
-          h('label', { style: styles.label }, '切下一节的按钮文字(逗号分隔)'),
-          h('input', { style: styles.input, value: words, onChange: (e) => setWords(e.target.value) }),
-          h('label', { style: styles.label }, '盯课时长上限(分钟)'),
-          h('input', { style: styles.input, value: minutes, onChange: (e) => setMinutes(e.target.value) }),
-          h('div', { style: { marginTop: 14 } },
-            h('button', { style: Object.assign({}, styles.btn, styles.btnStart), disabled: busy || st.running, onClick: start }, st.running ? '盯课运行中' : '开始盯课'),
-            h('button', { style: Object.assign({}, styles.btn, styles.btnStop), disabled: busy || !st.running, onClick: stop }, '终止盯课')),
-          msg ? h('div', { style: { fontSize: 12, color: ACCENT, marginTop: 8 } }, msg) : null),
+          h('h3', { style: styles.cardTitle }, '如何发起盯课'),
+          h('div', { style: styles.note }, '直接对 agent 说一句即可,例如「帮我盯住「××网课」窗口,下一节按钮是『下一节』,盯 45 分钟」——agent 会按 course 参数发起,无需手动填表。发起后回到本面板看状态、随时终止。')),
 
         h('div', { style: styles.card },
           h('h3', { style: styles.cardTitle }, '运行状态'),
