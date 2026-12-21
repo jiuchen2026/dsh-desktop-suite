@@ -75,29 +75,9 @@ background 的边界在自绘界面:Chromium/Electron/游戏对 PostMessage 与 
 | scroll | `x,y` + `amount`(正=上滚,负=下滚,默认 -3);background 发 WM_MOUSEWHEEL,takeover 用真实滚轮 |
 | shot | 窗口截图存 PNG(PrintWindow,遮挡无关);不带 `window` 时全屏。隐藏桌面里必须带 `window`。加 `ocr:true` 用 Windows 自带 OCR 识别图内文字(离线零依赖,返回全文+每词坐标),「看一眼页面写什么」不用开视觉模型;中文会被逐字分词,代码里匹配前请压平空格 |
 
-## course:盯课(场景化动作)
+## 盯课:agent 编排(skill)
 
-`course` 把「轮询截图 → 帧差判断 → 自动恢复播放 → 按词表切下一节 → 弹题报人」打包成一个动作,给网课挂机用:
-
-```
-desktop_suite({ action:"course", window:"网课播放器",
-                nextWords:["下一节","下一集","继续学习"],
-                maxMinutes:45, pollSeconds:12 })
-```
-
-- 每轮截图(PrintWindow,窗口最小化也能截)→ Windows 自带 OCR 识别(中文逐字分词,匹配前自动压平空格)。
-- 画面连续 `stallSeconds`(默认 30)秒无变化 → 判定暂停,后台点窗口中心代点播放,继续盯。
-- OCR 文本命中 `nextWords` → 在 UIA 树里找同名控件后台点击切下一节;定位不到就停下报人。
-- OCR 文本命中 `quizWords`(默认 练习/答题/请作答/随堂测验) → 暂停并把最近屏幕文字交还给人,不做代答。
-- 到 `maxMinutes` 到时自动结束,返回全程统计(轮数/切节/恢复次数)与最近屏幕文字。
-- **随时可终止**:调用 course_stop 动作写入停止标记,盯课循环每 500ms 查一次,几秒内优雅退出并返回截至当前的统计。
-
-OCR 语言包:Windows 设置 → 时间和语言 → 语言 → 添加「中文(简体)」的文本识别即可;没装语言包会报出本机已装语言列表。
-| course | 盯课:轮询截图+OCR,自动点播放恢复、命中 nextWords 自动切下一节、命中弹题词暂停报人;适合网课挂机 |
-| launch | 不带 `desktop` 在当前桌面起进程(detached);带 `desktop` 在隐藏桌面起,返回 pid |
-| close | 按 pid 结束进程(从 launch 的返回值里拿) |
-
-典型流程:`list_windows`(或 `list_desktops`) → `tree` 拿 ref → `click`/`type`/`key` → `shot` 验证。
+盯课不是常驻工具,是一套由 agent 编排的流程:shot(ocr) 读屏幕文字 → 判断播放状态 → 点击恢复/切下一节 → 弹题即停。编排方法随包附带(skills/course-watch/SKILL.md),每个判断都由模型做出、每一步可打断——不做无人值守的自动循环。窗口最小化也能盯(PrintWindow)。
 
 ## 隐藏桌面的工作流
 
