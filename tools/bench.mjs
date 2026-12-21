@@ -12,19 +12,20 @@ const N = Number(process.argv[2] || 30)
 
 const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ACT_PS, '-Worker'], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
 child.stdout.setEncoding('utf8')
-let buf = ''
+let outBuf = ''
+let errText = ''
 const waiters = []
 child.stdout.on('data', (d) => {
-  buf += d
+  outBuf += d
   let i
-  while ((i = buf.indexOf('\n')) >= 0) {
-    const line = buf.slice(0, i).trim()
-    buf = buf.slice(i + 1)
+  while ((i = outBuf.indexOf('\n')) >= 0) {
+    const line = outBuf.slice(0, i).trim()
+    outBuf = outBuf.slice(i + 1)
     if (line && waiters.length) waiters.shift()(JSON.parse(line))
   }
 })
 child.stderr.setEncoding('utf8')
-child.stderr.on('data', (d) => { buf.err = (buf.err || '') + d })
+child.stderr.on('data', (d) => { errText = (errText || '') + d })
 function call(req) {
   return new Promise((resolve) => {
     waiters.push(resolve)
@@ -86,6 +87,15 @@ console.log(`type 目标 ref: ${editRef || '(未找到,跳过)'}`)
 if (editRef) await bench('type(值写入编辑区,背景)', () => call({ action: 'type', window: np.title, ref: editRef, text: 'hello 123', mode: 'background' }))
 await bench('key(END 键,背景)', () => call({ action: 'key', window: np.title, keys: 'END', mode: 'background' }))
 await bench('shot(记事本窗口)', () => call({ action: 'shot', window: np.title, path: join(tmpdir(), 'bench-shot.png') }))
+// batch 序列:5 个动作一次往返(worker 内循环执行)
+const batchSteps = [
+  { action: 'click', window: np.title, x: cx, y: cy, mode: 'background' },
+  { action: 'type', window: np.title, text: 'bench', mode: 'background' },
+  { action: 'key', window: np.title, keys: 'END', mode: 'background' },
+  { action: 'click', window: np.title, x: cx, y: cy, mode: 'background' },
+  { action: 'shot', window: np.title, path: join(tmpdir(), 'bench-batch.png') },
+]
+await bench('batch(5 动作,一次往返)', () => call({ action: 'sequence', steps: batchSteps }), 20)
 
 const closeR = await call({ action: 'close', pid: notepad.pid })
 console.log(`close 记事本: ok=${closeR.ok}`)

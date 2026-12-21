@@ -444,6 +444,37 @@ switch ($A.action) {
     @{ ok = $true; action = 'read'; window = $wn; ref = [string]$A.ref; via = $via; chars = $text.Length; text = $text } | ConvertTo-Json -Depth 3 -Compress
   }
 
+  'sequence' {
+    # 序列执行:整批动作在 worker 内循环跑完再回一次 JSON——消掉逐步的管道往返
+    $steps = @($A.steps)
+    $out = @()
+    $i = 0
+    foreach ($s in $steps) {
+      $i++
+      if (-not $s -or -not $s.action) { $out += @{ step = $i; action = ''; ok = $false; error = '空动作' }; break }
+      if ($s.delayMs) {
+        Start-Sleep -Milliseconds ([Math]::Max(1, [int]$s.delayMs))
+        $out += @{ step = $i; action = 'delay'; ok = $true }
+        continue
+      }
+      if ($s.action -in @('sequence', 'batch', 'course')) { $out += @{ step = $i; action = $s.action; ok = $false; error = 'sequence 内不允许嵌套' }; break }
+      # 子动作走 Invoke-Action(返回对象不写 stdout),避免污染 worker 的逐行协议
+      try {
+        $subOut = @(Invoke-Action $s)
+        $subJson = if ($subOut.Count -gt 0) { [string]$subOut[$subOut.Count - 1] } else { '{"ok":false,"error":"子动作没有输出"}' }
+        try { $sub = $subJson | ConvertFrom-Json } catch { $sub = @{ ok = $false; error = '子动作输出不是 JSON' } }
+        $ok = $false
+        try { $ok = [bool]$sub.ok } catch { }
+        $out += @{ step = $i; action = $s.action; ok = $ok; text = ("" + $sub.text); error = ("" + $sub.error) }
+        if (-not $ok) { break }
+      } catch {
+        $out += @{ step = $i; action = $s.action; ok = $false; error = ("" + $_.Exception.Message) }
+        break
+      }
+    }
+    @{ ok = $true; action = 'sequence'; steps = $out } | ConvertTo-Json -Depth 5 -Compress
+  }
+
   'invoke' {
     $substr = [string]$A.window
     if (-not $substr) { Out-Err 'invoke 需要 window 参数(标题子串)' }
