@@ -50,6 +50,8 @@
 
 两个常驻 PowerShell worker 各占约 80MB 内存换毫秒级响应;要自动回收可设 `DSH_DESKTOP_SUITE_IDLE_MS` 为正数毫秒。
 
+**桌面控制可视化**:动鼠标键盘/启动程序的动作执行时,屏幕右下角闪现状态条(深色圆角小卡,青色文字显示当前动作,不抢焦点、鼠标穿透,2.5 秒自动消失)——借鉴 dsh-desktop-sidecar 的做法,让「谁在动电脑」看得见。
+
 ## 三种执行位置
 
 | 去处 | 怎么选 | 行为 | 适合 |
@@ -74,6 +76,10 @@ background 的边界在自绘界面:Chromium/Electron/游戏对 PostMessage 与 
 | key | background:`window`(可配 `ref`) + `keys`,支持 enter/esc/tab/方向键/F1-F12/单字符与 ctrl/shift/alt 组合,PostMessage。takeover:真实 SendKeys 语法(不支持 win 键) |
 | scroll | `x,y` + `amount`(正=上滚,负=下滚,默认 -3);background 发 WM_MOUSEWHEEL,takeover 用真实滚轮 |
 | shot | 窗口截图存 PNG(PrintWindow,遮挡无关);不带 `window` 时全屏。隐藏桌面里必须带 `window`。加 `ocr:true` 用 Windows 自带 OCR 识别图内文字(离线零依赖,返回全文+每词坐标),「看一眼页面写什么」不用开视觉模型;中文会被逐字分词,代码里匹配前请压平空格 |
+| launch | 不带 `desktop` 在当前桌面起进程(detached);带 `desktop` 在隐藏桌面起,返回 pid |
+| close | 按 pid 结束进程(launch 的返回值里有 pid) |
+| batch | 批量动作:一次调用顺序执行多个动作(agent 决策一次本地连跑),每步结果逐条返回,失败即停 |
+| watch | 盯值:阻塞等待某控件文字变化,变了立即返回新旧值(最长 1 小时,标记可终止) |
 
 ## 长时间盯守:agent 编排(skill)
 

@@ -1,4 +1,4 @@
-﻿// dsh-desktop-suite · DesktopSuite.cs
+// dsh-desktop-suite · DesktopSuite.cs
 // 预编译的 Win32 / UIA 热路径(由 lib/native/build.ps1 编译成 DesktopSuite.dll)。
 // 没有 DLL 时 PowerShell 脚本会用 Add-Type 从本文件现场编译兜底,功能一样。
 // 只依赖 .NET Framework 4.x 与 Windows 自带的 UIAutomationClient / UIAutomationTypes / WindowsBase。
@@ -90,6 +90,8 @@ namespace DS {
         GetWindowThreadProcessId(h, out wp);
         string pn = "";
         pn = ProcNameCached((int)wp);
+        // 系统壳/悬浮窗口是噪声:列出只会干扰 agent 判断
+        if (System.Text.RegularExpressions.Regex.IsMatch(pn, @"^(NVIDIA (Overlay|Share)|TextInputHost|ShellExperienceHost|StartMenuExperienceHost|SearchHost|LockApp|MSCTFIME UI|Default IME)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return true;
         list.Add(new WinInfo {
           hwnd = h.ToInt64(), title = t,
           rect = r.L + "," + r.T + "," + (r.R - r.L) + "x" + (r.B - r.T),
@@ -99,6 +101,19 @@ namespace DS {
       }, IntPtr.Zero);
       return list;
     }
+
+    // 遮挡检测:取窗口中心点,WindowFromPoint 返回的不是自己即被盖住
+    public static bool Occluded(IntPtr hwnd) {
+      RECT r;
+      if (!GetWindowRect(hwnd, out r)) return false;
+      IntPtr pt = WindowFromPoint(new Point { X = (r.L + r.R) / 2, Y = (r.T + r.B) / 2 });
+      if (pt == IntPtr.Zero || pt == hwnd) return false;
+      IntPtr owner = GetWindow(pt, 4);
+      return owner != hwnd;
+    }
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point pt);
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint cmd);
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
   }
 
   // ── 隐藏桌面:创建/打开桌面、在指定桌面起进程 ──
@@ -224,7 +239,27 @@ namespace DS {
           return result;
         }
         string q = string.IsNullOrEmpty(query) ? null : query.ToLower();
+        var cr = new CacheRequest();
+        cr.TreeScope = TreeScope.Element | TreeScope.Children;
+        cr.Add(AutomationElement.NameProperty);
+        cr.Add(AutomationElement.ControlTypeProperty);
+        cr.Add(AutomationElement.BoundingRectangleProperty);
+        cr.Add(AutomationElement.IsOffscreenProperty);
+        cr.Add(AutomationElement.IsEnabledProperty);
+        cr.Add(AutomationElement.AutomationIdProperty);
+        cr.Add(AutomationElement.IsInvokePatternAvailableProperty);
+        cr.Add(AutomationElement.IsValuePatternAvailableProperty);
+        cr.Add(AutomationElement.IsTogglePatternAvailableProperty);
+        cr.Add(AutomationElement.IsExpandCollapsePatternAvailableProperty);
+        cr.Add(InvokePattern.Pattern);
+        cr.Add(ValuePattern.Pattern);
+        cr.Add(TogglePattern.Pattern);
+        cr.Add(ExpandCollapsePattern.Pattern);
+        cr.Add(ScrollItemPattern.Pattern);
+        cr.TreeFilter = System.Windows.Automation.Condition.TrueCondition;
+        using (cr.Activate()) {
         Walk(target, 1, "", maxDepth, maxNodes, q, result.nodes);
+        }
         result.window = target.Current.Name;
         result.hwnd = new IntPtr(target.Current.NativeWindowHandle).ToInt64();
         result.count = result.nodes.Count;
@@ -245,7 +280,7 @@ namespace DS {
         i++;
         if (rows.Count >= maxNodes) return;
         AutomationElement.AutomationElementInformation c;
-        try { c = k.Current; } catch { continue; }
+        try { c = k.Cached; } catch { continue; }
         System.Windows.Rect r;
         try { r = c.BoundingRectangle; } catch { r = System.Windows.Rect.Empty; }
         string rf = prefix.Length == 0 ? i.ToString() : prefix + "." + i;
@@ -262,8 +297,8 @@ namespace DS {
             AutomationPattern[] pl = k.GetSupportedPatterns();
             if (pl != null && pl.Length > 0) {
               var names = new List<string>();
-              foreach (AutomationPattern p in pl) {
-                string pn = p.ProgrammaticName ?? "";
+              foreach (AutomationPattern pp in pl) {
+                string pn = pp.ProgrammaticName ?? "";
                 const string suffix = "PatternIdentifiers.Pattern";
                 if (pn.EndsWith(suffix)) pn = pn.Substring(0, pn.Length - suffix.Length);
                 names.Add(pn);
