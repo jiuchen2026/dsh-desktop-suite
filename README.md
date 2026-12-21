@@ -2,7 +2,33 @@
 
 <img src="assets/icon.png" width="96" align="right" alt="dsh-desktop-suite 图标:奇点漩涡">
 
-给 DSH 写的 Windows 桌面控制套件。一个工具 `desktop_suite`,管齐窗口枚举、控件树、点击、输入、按键、滚轮、截图、启动与关闭进程。凡是会动鼠标键盘、会起程序的调用,插件都先问用户去哪做——当前桌面后台、当前桌面接管,还是独立隐藏桌面——不替用户默认。
+![npm](https://img.shields.io/npm/v/dsh-desktop-suite) ![license](https://img.shields.io/npm/l/dsh-desktop-suite) ![platform](https://img.shields.io/badge/platform-Windows-blue) ![node](https://img.shields.io/node/v/dsh-desktop-suite) ![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
+
+**生产级的 Windows 桌面控制套件,给 DeepSeek Harness 用。** 原生 C# 热路径 + 常驻 PowerShell worker:UIA 控件树毫秒级响应,截图走 PrintWindow,后台操作不抢焦点、不碰剪贴板,还能在独立的隐藏桌面里跑完整套自动化——窗口根本不出现在你的屏幕上。零 npm 依赖,单包发布,`dsh plugin add` 即装。
+
+一个工具 `desktop_suite` 管齐窗口枚举、控件树、读文字、触发控件、点击、输入、按键、滚轮、OCR 读屏、盯课、截图、启动与关闭进程。凡是会动鼠标键盘、会起程序的调用,插件都先问用户去哪做——当前桌面后台、当前桌面接管,还是独立隐藏桌面——不替用户默认。
+
+## 盯课看板（0.9.0 起）
+
+侧栏新增「桌面控制」面板:盯课的启动、终止与全程状态可视化——状态徽标、轮数/切节/恢复播放计数、最近一轮屏幕文字,以及醒目的终止按钮。面板每 2 秒轮询一次宿主状态,盯课在后台运行,关面板不影响盯课。
+
+## 与同类方案对比
+
+| 方案 | 依赖 | 作用范围 | 控件级定位 | 后台不抢焦点 | 隐藏桌面 |
+|---|---|---|---|---|---|
+| Selenium / Playwright | 需要 webdriver | 仅浏览器 | ✓(浏览器内) | ✗ | ✗ |
+| PyAutoGUI | Python + 依赖 | 全屏坐标 | ✗ | ✗ | ✗ |
+| nut.js | 需原生编译 | 全屏坐标 | ✗ | ✗ | ✗ |
+| **本工具** | **零依赖** | **全桌面** | **✓ UIA ref** | **✓ background** | **✓** |
+
+## 实测性能(常驻 worker 热态)
+
+| 操作 | 延迟 |
+|---|---|
+| UIA 控件树(330 控件窗口) | 1–4 ms |
+| list_windows 枚举 | 13–19 ms |
+| 窗口截图(PrintWindow) | 80–90 ms |
+| 冷启动(首次动作) | ~0.5 s |
 
 ## 执行位置前置确认(0.3.0 起)
 
