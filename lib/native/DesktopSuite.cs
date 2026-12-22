@@ -323,5 +323,53 @@ namespace DS {
         Walk(k, depth + 1, rf, maxDepth, maxNodes, query, rows);
       }
     }
+
+    // ── 元素属性变化事件:订阅 UIA PropertyChanged,系统推送,阻塞等第一个命中 ──
+    // 比 Node 侧轮询(watch)省:无 1s 往返;唤醒只发「属性名+新值」一行文字,不发截图。
+    // 事件回调跑在 UIA 的线程池线程,不能碰 PowerShell runspace——所以订阅必须落在 C#,
+    // 回调里只写静态字段 + Set 事件,主循环在 EvWait 里收。
+    static object _evLock = new object();
+    static System.Threading.AutoResetEvent _evHit = new System.Threading.AutoResetEvent(false);
+    static string _evProp = "", _evTo = "", _evControl = "";
+    class EvWatcher {
+      public AutomationPropertyChangedEventHandler Self;  // Remove 要传同一个 delegate 实例
+      public AutomationProperty[] Props;
+      public string[] Names;
+      public void OnChanged(object sender, AutomationPropertyChangedEventArgs e) {
+        string ctl = "";
+        try { ctl = ((AutomationElement)sender).Current.Name; } catch { }
+        string prop = "";
+        for (int i = 0; i < Props.Length; i++) { if (ReferenceEquals(Props[i], e.Property)) { prop = Names[i]; break; } }
+        if (prop == "") { try { prop = e.Property.ProgrammaticName ?? ""; } catch { prop = ""; } }
+        lock (_evLock) {
+          _evProp = prop;
+          _evTo = e.NewValue == null ? "" : e.NewValue.ToString();
+          _evControl = ctl;
+        }
+        _evHit.Set();
+      }
+    }
+    // 返回 "hit"+分隔符+prop+分隔符+to+分隔符+control,或 "timeout"/"stopped"。
+    // 分隔符用 \x1f(单元分隔符),文本里几乎不会出现,PS 侧 -split [char]31 还原。
+    public static string EvWait(AutomationElement el, AutomationProperty[] props, string[] names, int timeoutMs, string stopFile) {
+      var w = new EvWatcher { Props = props, Names = names };
+      w.Self = new AutomationPropertyChangedEventHandler(w.OnChanged);
+      lock (_evLock) { _evProp = ""; _evTo = ""; _evControl = ""; }
+      _evHit.Reset();
+      Automation.AddAutomationPropertyChangedEventHandler(el, TreeScope.Element, w.Self, props);
+      try {
+        var sw = Stopwatch.StartNew();
+        string sep = ((char)31).ToString();
+        while (true) {
+          if (_evHit.WaitOne(400)) {
+            lock (_evLock) { return "hit" + sep + _evProp + sep + _evTo + sep + _evControl; }
+          }
+          if (!string.IsNullOrEmpty(stopFile) && System.IO.File.Exists(stopFile)) return "stopped";
+          if (sw.ElapsedMilliseconds > timeoutMs) return "timeout";
+        }
+      } finally {
+        try { Automation.RemoveAutomationPropertyChangedEventHandler(el, w.Self); } catch { }
+      }
+    }
   }
 }

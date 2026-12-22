@@ -172,6 +172,61 @@ switch ($A.action) {
     @{ ok = $true; action = 'tree'; window = $r.window; hwnd = $r.hwnd; count = $r.count; nodes = @($r.nodes) } | ConvertTo-Json -Depth 5 -Compress
   }
 
+  'ev' {
+    # 元素属性变化事件:订阅 UIA PropertyChanged(系统推送),阻塞等第一个命中。
+    # 订阅前先读一遍现值当 from;C# EvWait 里等命中/停标/超时,返回用 \x1f 分隔的串。
+    if (-not $A.window -or -not $A.ref) { Out-Err 'ev 需要 window + ref(先 tree 拿控件编号)' }
+    $el = Get-TargetElement ([string]$A.window) ([string]$A.ref)
+    $auto = [System.Windows.Automation.AutomationElement]
+    $map = @{
+      Value       = [System.Windows.Automation.ValuePattern]::ValueProperty
+      Name        = $auto::NameProperty
+      ToggleState = [System.Windows.Automation.TogglePattern]::ToggleStateProperty
+      RangeValue  = [System.Windows.Automation.RangeValuePattern]::RangeValueProperty
+      IsOffscreen = $auto::IsOffscreenProperty
+    }
+    $want = @('Value','Name')
+    if ($A.props) { $w2 = @([string[]]@($A.props)); if ($w2.Count -gt 0) { $want = $w2 } }
+    $propList = New-Object 'System.Collections.Generic.List[System.Windows.Automation.AutomationProperty]'
+    $nameList = New-Object 'System.Collections.Generic.List[string]'
+    $supported = $el.GetSupportedProperties()
+    foreach ($p in $want) {
+      if (-not $map.ContainsKey($p)) { Out-Err "不支持的属性「$p」(可用:Value / Name / ToggleState / RangeValue / IsOffscreen)" }
+      if ($supported -notcontains $map[$p]) { continue }
+      $propList.Add($map[$p]); $nameList.Add($p)
+    }
+    if ($propList.Count -eq 0) { Out-Err "该控件不支持所选属性($($want -join ' / ')),换个 ref 或换属性" }
+    $from = @{}
+    foreach ($p in $nameList) {
+      $v = '(不可读)'
+      try {
+        switch ($p) {
+          'Value'       { $v = [string]$el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value }
+          'Name'        { $v = [string]$el.Current.Name }
+          'ToggleState' { $v = [string]$el.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState }
+          'RangeValue'  { $v = [string]$el.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern).Current.RangeValue }
+          'IsOffscreen' { $v = [string]$el.Current.IsOffscreen }
+        }
+      } catch { }
+      $from[$p] = $v
+    }
+    $timeoutMs = 300000
+    if ($A.timeoutMs) { $timeoutMs = [Math]::Max(5000, [int]$A.timeoutMs) }
+    $stopFile = ''
+    if ($A.stopFile) { $stopFile = [string]$A.stopFile }
+    $r = [DS.Uia]::EvWait($el, $propList.ToArray(), $nameList.ToArray(), $timeoutMs, $stopFile)
+    $parts = ([string]$r) -split ([string][char]31)
+    if ($parts[0] -eq 'hit') {
+      $propName = [string]$parts[1]; $to = [string]$parts[2]; $ctl = [string]$parts[3]
+      $f = '(不可读)'; if ($from.ContainsKey($propName)) { $f = $from[$propName] }
+      @{ ok = $true; action = 'ev'; hit = $true; prop = $propName; from = $f; to = $to; control = $ctl } | ConvertTo-Json -Compress
+    } elseif ($parts[0] -eq 'stopped') {
+      @{ ok = $true; action = 'ev'; stopped = $true; from = $from } | ConvertTo-Json -Depth 3 -Compress
+    } else {
+      @{ ok = $true; action = 'ev'; hit = $false; timedOut = $true; from = $from } | ConvertTo-Json -Depth 3 -Compress
+    }
+  }
+
   'click' {
     if ($mode -eq 'background') {
       $used = $null; $el = $null; $h = [IntPtr]::Zero; $cx = 0; $cy = 0; $atDesc = ''

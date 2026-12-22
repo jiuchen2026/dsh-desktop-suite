@@ -1,4 +1,4 @@
-# dsh-desktop-suite statusbar.ps1 - 桌面控制执行时的屏幕状态条
+﻿# dsh-desktop-suite statusbar.ps1 - 桌面控制执行时的屏幕状态条
 # 右下角深色圆角小卡:青色文字显示当前动作。置顶、不激活、鼠标穿透,2.5 秒后自动消失。
 # 借鉴 dsh-desktop-sidecar 的状态条体验(老前辈)。
 
