@@ -6,15 +6,17 @@
 
 **给 AI 一双手——在 Windows 上，毫秒级、看得懂、不抢你的鼠标。**
 
+**综合水平目前较高，token 花费市面较低**——能力全收在一个工具里，读屏先走本地 OCR，一次决策能连着跑多步，干同样的活，喂给模型的字更少。
+
 - **快**：UIA 控件树 1–4 ms、窗口枚举 13–19 ms、截图 80–90 ms（330 控件窗口热态实测）
 - **全**：一个 `desktop_suite` 工具、14 个动作——窗口枚举、控件树、读文字、触发控件、点击、输入、按键、滚轮、离线 OCR、截图、启停进程、状态灯
 - **稳**：预编译 C# 热路径 + 常驻 PowerShell worker；1.0.0 全量回归 click×200、type×30、key×50、混合 300 次，零错误
 - **不打扰**：后台操作不抢焦点、不碰剪贴板；完整自动化可整体迁入隐藏桌面，窗口从不进入你的交互屏幕
+- **省**：只注入一个 `desktop_suite` 工具（描述 471 字符，约 330–423 token，压缩前 900–1159 token，少约六成）；读屏走本地离线 OCR，返回文字加词坐标，单次约 50–200 token 级；batch 一次决策连跑多步，watch / ev 在插件内等变化，少截屏、少轮询
 - **看得见**：屏幕四边一圈呼吸光带实时显示它在干什么——青=执行中、绿=任务成功（闪 5 秒后熄灭）、琥珀=等你确认/等你停手、红=失败、白=后台；空闲 30 秒或任务完成即熄
 - **有边界**：动键鼠前先问你去处，提交/支付类动作二次确认，连续失败 6 次自动暂停
 - **零依赖**：`dsh plugin add dsh-desktop-suite` 即装，无 npm 依赖、无原生编译
 
-全部能力收束在单一工具 `desktop_suite` 之下。凡涉及鼠标键盘或进程创建的调用,插件坚持授权先于动作——当前桌面后台、当前桌面接管,或独立隐藏桌面,去处由用户裁决,不设默认。
 
 全部能力收束在单一工具 `desktop_suite` 之下:窗口枚举、控件树、读文字、触发控件、点击、输入、按键、滚轮、OCR 读屏、截图、进程的创建与终结。凡涉及鼠标键盘或进程创建的调用,插件坚持授权先于动作——当前桌面后台、当前桌面接管,或独立隐藏桌面,去处由用户裁决,不设默认。
 
@@ -39,6 +41,17 @@
 | list_windows 枚举 | 13–19 ms |
 | 窗口截图(PrintWindow) | 80–90 ms |
 | 冷启动(首次动作) | ~0.5 s |
+
+## 优化实测（本家数据，优化前后对比）
+
+| 指标 | 优化前 | 优化后 |
+|---|---|---|
+| takeover type（剪贴板粘贴） | 平均 1481 ms | 平均 379 ms（p50 341，最大 498） |
+| 空闲检测 idle | 每步另起一个 pwsh 进程（300–500 ms 级） | 常驻 worker 热态 2–3 ms |
+| 工具描述 | 1288 字符（约 900–1159 token） | 471 字符（约 330–423 token，-63%） |
+| 读屏文字 | 截图交给模型看（约 1000–3000 token/帧） | 本地 OCR 返回文字+坐标（约 50–200 token/次） |
+
+回归测试：click×200、type×30、key×50、混合 300 次，零错误。
 
 ## 安全模型:授权先于动作
 
@@ -191,7 +204,7 @@ Copy-Item "<node_modules>\dsh-desktop-suite\skills\screen-watch\SKILL.md" "$env:
 
 ## 变更记录
 
-- 1.0.8(2026-12-23):「又快又准又稳」终版,收束 0.12.0–1.0.8 全部改动。**连续性优化**(1.0.0):takeover 前台切换从固定 sleep 改轮询(已在前台零等待、最小化恢复不再死等),Focus-Content 按 hwnd 缓存 UIA 元素,type 前置等待 600→100ms,click/scroll 间隔压到 20-30ms;GetLastInputInfo 空闲检测进常驻 worker(热态 2-3ms,不再每步起 pwsh);循环保护(连续失败 6 次暂停一轮并提示,只防错误雪球)。**礼貌让路**(0.12.9/0.12.10):接管前查输入空闲,用户 10 秒内动过鼠标键盘就亮等待光带让路,停手满 10 秒再执行,55 秒仍不停手则转 ask_user_question 让用户重新选去处。**安全与修复**:修掉 batch 绕过确认与提交拦截的漏洞(子步骤写动作同过去处确认、提交类短语先拦、mode 不一致直接拒,0.12.8);webServer 注入裸调 effect() ReferenceError 修复;watch 期间绿光带被每秒 read 无限续期修复;launch 补状态条;exports 缺 "." 导致 DSH 下 import 失败修复(0.12.5);发布包编码事故(仓库内带中文的 act.ps1/statusbar.ps1 统一 UTF-8 BOM,0.11.3 起发布版曾全部乱码,0.12.0);状态条 spawn 的 detached 秒退修复(0.12.7);DPI 感知(SetProcessDpiAwarenessContext,1.5x 屏点击与截图不再偏移);key takeover 统一加号语法(ctrl+l 不再被当字面打出);type/key 返回如实报告「已发送未校验」、Chromium/WebView2 提示改走 CDP、tree 结果稀疏提示自绘窗口、invoke 支持 nth(0.13.0)。**ev 盯属性**(0.12.0–0.12.2):订阅 UIA PropertyChanged + win-event 双通道(退化 provider 机器也能命中,回调泵消息、idObj 不过滤),timeoutSeconds 上限 600s,sequence/batch 拦截,无 HWND 防护,退化 UIA 不禁订阅。**状态光带**(0.12.6–1.0.7):切色判定落地(执行中亮青,完成切绿/红,拒绝路径不亮条);灯语义定稿——青(执行中)/白(后台)为常驻底色,任务成功由 lamp 触发绿灯快闪 5 秒后熄灭,青/白底色闲置 30 秒自动熄灯(DSH_DESKTOP_SUITE_LAMP_MS 可调),红/琥珀(错误/等你确认)不算闲置、常亮到被接管,lamp 新增 color:"off";切色不再 kill/spawn——灯进程常驻读状态文件,颜色/透明度/呼吸参数 260ms ease-out 过渡;底边光带加厚到 42px;插件停用/重载清理灯进程,模块加载不再点亮。**图标与列表**:package.json 补 icon 字段指向大漩涡 assets/icon.png(1.0.8 发布版已随包带上);插件列表中文名与描述补 locale(0.11.6)。**文档**:README 安装节补 screen-watch 技能手动拷贝(DSH 只扫固定技能根);已知限制补 Chromium/WebView2 键盘通道、坐标口径、OCR 定位。 **收尾自检**(1.0.8):修 batch 子步骤省略 mode 时按默认 background 误判「mode 不一致」而拒(没写就继承顶层);子步骤显式 desktop 必须与顶层一致;子步骤省略 mode 时参数预检按顶层 mode 判;旧 worker 迟到的 exit/error 不再清空新进程 pending;提交拦截文案补子步骤窗口名与未指定窗口兜底。
+- 1.1.0(2026-12-23):「又快又准又稳」终版,收束 0.12.0–1.1.0 全部改动。**连续性优化**(1.0.0):takeover 前台切换从固定 sleep 改轮询(已在前台零等待、最小化恢复不再死等),Focus-Content 按 hwnd 缓存 UIA 元素,type 前置等待 600→100ms,click/scroll 间隔压到 20-30ms;GetLastInputInfo 空闲检测进常驻 worker(热态 2-3ms,不再每步起 pwsh);循环保护(连续失败 6 次暂停一轮并提示,只防错误雪球)。**礼貌让路**(0.12.9/0.12.10):接管前查输入空闲,用户 10 秒内动过鼠标键盘就亮等待光带让路,停手满 10 秒再执行,55 秒仍不停手则转 ask_user_question 让用户重新选去处。**安全与修复**:修掉 batch 绕过确认与提交拦截的漏洞(子步骤写动作同过去处确认、提交类短语先拦、mode 不一致直接拒,0.12.8);webServer 注入裸调 effect() ReferenceError 修复;watch 期间绿光带被每秒 read 无限续期修复;launch 补状态条;exports 缺 "." 导致 DSH 下 import 失败修复(0.12.5);发布包编码事故(仓库内带中文的 act.ps1/statusbar.ps1 统一 UTF-8 BOM,0.11.3 起发布版曾全部乱码,0.12.0);状态条 spawn 的 detached 秒退修复(0.12.7);DPI 感知(SetProcessDpiAwarenessContext,1.5x 屏点击与截图不再偏移);key takeover 统一加号语法(ctrl+l 不再被当字面打出);type/key 返回如实报告「已发送未校验」、Chromium/WebView2 提示改走 CDP、tree 结果稀疏提示自绘窗口、invoke 支持 nth(0.13.0)。**ev 盯属性**(0.12.0–0.12.2):订阅 UIA PropertyChanged + win-event 双通道(退化 provider 机器也能命中,回调泵消息、idObj 不过滤),timeoutSeconds 上限 600s,sequence/batch 拦截,无 HWND 防护,退化 UIA 不禁订阅。**状态光带**(0.12.6–1.0.7):切色判定落地(执行中亮青,完成切绿/红,拒绝路径不亮条);灯语义定稿——青(执行中)/白(后台)为常驻底色,任务成功由 lamp 触发绿灯快闪 5 秒后熄灭,青/白底色闲置 30 秒自动熄灯(DSH_DESKTOP_SUITE_LAMP_MS 可调),红/琥珀(错误/等你确认)不算闲置、常亮到被接管,lamp 新增 color:"off";切色不再 kill/spawn——灯进程常驻读状态文件,颜色/透明度/呼吸参数 260ms ease-out 过渡;底边光带加厚到 42px;插件停用/重载清理灯进程,模块加载不再点亮。**图标与列表**:package.json 补 icon 字段指向大漩涡 assets/icon.png(1.1.0 发布版已随包带上);插件列表中文名与描述补 locale(0.11.6)。**文档**:README 安装节补 screen-watch 技能手动拷贝(DSH 只扫固定技能根);已知限制补 Chromium/WebView2 键盘通道、坐标口径、OCR 定位。 **收尾自检**(1.0.8):修 batch 子步骤省略 mode 时按默认 background 误判「mode 不一致」而拒(没写就继承顶层);子步骤显式 desktop 必须与顶层一致;子步骤省略 mode 时参数预检按顶层 mode 判;旧 worker 迟到的 exit/error 不再清空新进程 pending;提交拦截文案补子步骤窗口名与未指定窗口兜底。 **文案与数据**(1.1.0):README 补 token 节省与优化前后实测(只列本家数据)——单工具描述 471 字符(约 330–423 token)、本地 OCR 读屏约 50–200 token/次、takeover type 1481→379 ms、idle 2–3 ms;措辞放低为「综合水平目前较高、token 花费市面较低」。
 - 0.11.6(2026-12-22):拦截返回值改为 {ok:false, text}(0.11.5),补回后台→接管视为新授权、文案改为两场景通用;文档重构(0.11.4);插件列表补 locale/zh.json 与 locale/en.json 的 meta.title / meta.description,列表显示中文名「桌面控制套件」与描述。
 - 0.11.3(2026-12-22):安全模型的集中升级,并收束此前数个迭代。**提交类动作一次授权**:type 下单/支付文字(提交订单、立即购买、确认支付、去结算等)、click/invoke 提交类按钮(提交、支付、付款、下单、结算、checkout、pay now、submit)首次执行即拦截,ask_user_question 问过用户后带 submitOk:true 重试,同窗口(或同隐藏桌面)任务内放行——与执行位置确认相互独立的两道闸。**执行位置确认简化**(0.11.1):确认一次全任务有效,删除 30 分钟时效与抢占重问及对应环境变量,提交类拦截与「后台不碰剪贴板」两条硬规则不变。**性能与架构**(0.10.0):batch 序列下沉 worker 内循环(消逐步管道往返)、watch 盯值、ListWindows 系统壳窗口过滤、遮挡检测、UIA CacheRequest 树遍历加速。**读屏与面板**(0.8.0 / 0.9.0):shot ocr:true 离线识别(Windows.Media.Ocr,零 token,全文+词坐标)、桌面控制面板与 /dsh-desktop-suite/status 状态路由。**安全取舍**(0.9.2):移除无人值守的自动盯课,改为 agent 编排 skill(skills/screen-watch/SKILL.md)。**工程质量**:修 watch 的 existsSync 未导入,清理确认机制简化后的死分支引用,状态路由版本号改读 package.json,TOOL_DESCRIPTION 压缩 63%(估算 token 900–1159 → 330–423),纯读操作不再闪状态条(0.11.2)。
 - 0.7.3(2026-12-21):图标与包装收束——assets/icon.ico 为暗核版 7 帧(16/24/32/48/64/128/256),assets/icon.png(512)由高清源 4x 超采样加 20% 圆角重出(不再由 256 帧放大);package.json 补 repository 指向 GitHub 仓库(目录可关联 npm 映射),npm 页 README 头图修复;README 安装段改为 dsh plugin add 优先、手动接入降为备选;确认策略曾加时效(30 分钟重问)/抢占上限(接管连续 3 次重问,0.7.0,后 0.11.1 简化删除)。
