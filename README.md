@@ -4,15 +4,15 @@
 
 ![npm](https://img.shields.io/npm/v/dsh-desktop-suite) ![license](https://img.shields.io/npm/l/dsh-desktop-suite) ![platform](https://img.shields.io/badge/platform-Windows-blue) ![node](https://img.shields.io/node/v/dsh-desktop-suite) ![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 
-**生产级的 Windows 桌面控制套件,给 DeepSeek Harness 用。** 原生 C# 热路径 + 常驻 PowerShell worker:UIA 控件树毫秒级响应,截图走 PrintWindow,后台操作不抢焦点、不碰剪贴板,还能在独立的隐藏桌面里跑完整套自动化——窗口根本不出现在你的屏幕上。零 npm 依赖,单包发布,`dsh plugin add` 即装。
+**面向 DeepSeek Harness 的 Windows 桌面控制基础设施。** 预编译 C# 热路径与常驻 PowerShell worker 为骨架:UIA 控件树毫秒级响应,PrintWindow 直绘截图,后台操作不劫持焦点、不触碰剪贴板;完整自动化可整体迁入独立的隐藏桌面——窗口从不进入你的交互屏幕。零 npm 依赖,单包发布,`dsh plugin add` 即装。
 
-一个工具 `desktop_suite` 管齐窗口枚举、控件树、读文字、触发控件、点击、输入、按键、滚轮、OCR 读屏、截图、启动与关闭进程。凡是会动鼠标键盘、会起程序的调用,插件都先问用户去哪做——当前桌面后台、当前桌面接管,还是独立隐藏桌面——不替用户默认。
+全部能力收束在单一工具 `desktop_suite` 之下:窗口枚举、控件树、读文字、触发控件、点击、输入、按键、滚轮、OCR 读屏、截图、进程的创建与终结。凡涉及鼠标键盘或进程创建的调用,插件坚持授权先于动作——当前桌面后台、当前桌面接管,或独立隐藏桌面,去处由用户裁决,不设默认。
 
 ## 桌面控制面板（0.9.0 起）
 
 侧栏新增「桌面控制」面板:插件能力总览、三种执行位置的规则说明与盯守编排 skill 的入口指引。面板每 2 秒轮询一次宿主状态,长时间盯守在后台运行,关面板不影响盯守。
 
-## 与同类方案对比
+## 定位:与同类方案的距离
 
 | 方案 | 依赖 | 作用范围 | 控件级定位 | 后台不抢焦点 | 隐藏桌面 |
 |---|---|---|---|---|---|
@@ -21,7 +21,7 @@
 | nut.js | 需原生编译 | 全屏坐标 | ✗ | ✗ | ✗ |
 | **本工具** | **零依赖** | **全桌面** | **✓ UIA ref** | **✓ background** | **✓** |
 
-## 实测性能(常驻 worker 热态)
+## 实测性能 — 常驻 worker 热态
 
 | 操作 | 延迟 |
 |---|---|
@@ -30,8 +30,11 @@
 | 窗口截图(PrintWindow) | 80–90 ms |
 | 冷启动(首次动作) | ~0.5 s |
 
-## 安全模型:授权先于动作(0.3.0 起)
+## 安全模型:授权先于动作
 
+设计立场只有一句:有真实世界后果的动作,默认答案是「不」。
+
+`click` / `type` / `key` / `scroll` / `launch` 这五个动作,既没传 `mode` 也没传 `desktop` 时会被拦下,返回一段选项文本,由模型调 `ask_user_question` 询问。用户选完,带着明确选择重试:
 `click` / `type` / `key` / `scroll` / `launch` 这五个动作,既没传 `mode` 也没传 `desktop` 时会被拦下,返回一段选项文本,由模型调 `ask_user_question` 询问。用户选完,带着明确选择重试:
 
 | 用户选择 | 重试时传的参数 | 实际行为 |
@@ -46,7 +49,7 @@
 
 ### 提交类动作的一次授权(0.11.3 起)
 
-订单、支付这类有真实世界后果的操作,与「去哪执行」分开授权——确认过去处,不等于同意下单。
+支付与下单拥有独立的第二道闸:确认过去处,不等于同意下单。
 
 - **拦截范围**:`type` 写入明确的下单/支付文字(提交订单、立即购买、确认支付、去结算等),`click` / `invoke` 目标控件名是提交类按钮(提交、支付、付款、下单、结算、checkout、pay now、submit 等)。
 - **流程**:首次命中即拦下,返回一段引导,由模型调 `ask_user_question` 问用户;用户同意后带 `submitOk:true` 重试,同窗口(或同隐藏桌面)的提交类动作整个任务不再拦。
@@ -85,9 +88,9 @@ background 的边界在自绘界面:Chromium/Electron/游戏对 PostMessage 与 
 | batch | 批量动作:一次调用顺序执行多个动作(agent 决策一次本地连跑),每步结果逐条返回,失败即停 |
 | watch | 盯值:阻塞等待某控件文字变化,变了立即返回新旧值(最长 1 小时,标记可终止) |
 
-## 长时间盯守:agent 编排(skill)
+## 长时间盯守:编排,而非守护
 
-盯守不是常驻工具,是一套由 agent 编排的流程:shot(ocr) 读屏幕文字 → 判断画面状态 → 点击恢复/进入下一阶段 → 异常即停。编排方法随包附带(skills/screen-watch/SKILL.md),每个判断都由模型做出、每一步可打断——支持数小时长时间盯守,但不存在无人值守的自动循环。窗口最小化也能盯(PrintWindow)。
+盯守刻意做成 agent 编排而非常驻守护进程:shot(ocr) 读屏 → 判断画面状态 → 点击恢复或推进 → 异常即停。编排方法随包附带(skills/screen-watch/SKILL.md),每个判断都由模型做出、每一步可打断——数小时的盯守可行,无人值守的自动循环不存在。窗口最小化也能盯(PrintWindow)。
 
 ## 隐藏桌面的工作流
 
@@ -150,14 +153,8 @@ DSH 会把 `dsh-desktop-suite` 加进 profile 的依赖与 `dsh.profile.bundles`
 
 ## 变更记录
 
-- 0.11.3(2026-12-22):提交/支付类动作一次授权——`type` 下单文字、`click`/`invoke` 提交类按钮首次执行拦截,`ask_user_question` 问过用户后带 `submitOk:true` 重试,同窗口任务内放行;修 `watch` 的 `existsSync` 未导入;清理 0.11.1 确认机制简化后的死分支引用;面板与 README 安全文案同步,变更记录补 0.8.0–0.11.2。
-- 0.11.2(2026-12-22):状态条 spawn 移到 WHERE_ACTIONS 检查通过后——纯读操作不再闪状态条。
-- 0.11.1(2026-12-22):确认机制简化为「确认一次、一直有效直到会话结束」——删除 CONSENT_TTL_MS / TAKEOVER_REASK_COUNT / TAKEOVER_REASK_WINDOW_MS 及对应环境变量;提交/付款类拦截与后台不碰剪贴板两条硬规则不变。
-- 0.11.0(2026-12-22):TOOL_DESCRIPTION 从 1288 字符压到 471(-63%),估算 token 900–1159 → 330–423;删去与 guidance 段重复的解释,安全规则保留。
-- 0.10.0(2026-12-21):batch 批量动作(序列下沉 worker 内循环,消逐步管道往返);watch 盯值(阻塞等控件文字变化,标记可终止);ListWindows 噪声窗口过滤(NVIDIA Overlay / TextInputHost / ShellExperienceHost / SearchHost / LockApp);遮挡检测(Occluded);UIA CacheRequest 加速树遍历。
-- 0.9.0(2026-12-21):桌面控制面板(client.js,React 零构建):能力总览 / 执行位置规则 / skill 指引;`GET /dsh-desktop-suite/status` 状态路由(仅回环)。
-- 0.9.2(2026-12-21):移除 course 盯课自动点击动作(无人值守自动操作的安全顾虑),改为 skills/screen-watch/SKILL.md 的 agent 编排模式——每个判断由模型做出、每一步可打断。
-- 0.8.0(2026-12-21):shot 加 `ocr:true`——Windows.Media.Ocr 离线识别图内文字,零 token,返回全文+每词坐标。
+- 0.11.4(2026-12-22):文档重构——README 语言全面升级,变更记录合并(0.8.0–0.11.3 并入下一条)。无代码改动。
+- 0.11.3(2026-12-22):安全模型的集中升级,并收束此前数个迭代。**提交类动作一次授权**:`type` 下单/支付文字(提交订单、立即购买、确认支付、去结算等)、`click`/`invoke` 提交类按钮(提交、支付、付款、下单、结算、checkout、pay now、submit)首次执行即拦截,`ask_user_question` 问过用户后带 `submitOk:true` 重试,同窗口(或同隐藏桌面)任务内放行——与执行位置确认相互独立的两道闸。**执行位置确认简化**(0.11.1):确认一次全任务有效,删除 30 分钟时效与抢占重问(`CONSENT_TTL_MS` / `TAKEOVER_REASK_COUNT` / `TAKEOVER_REASK_WINDOW_MS` 及对应环境变量),提交类拦截与「后台不碰剪贴板」两条硬规则不变。**性能与架构**(0.10.0):batch 序列下沉 worker 内循环(消逐步管道往返)、watch 盯值、ListWindows 系统壳窗口过滤、遮挡检测、UIA CacheRequest 树遍历加速。**读屏与面板**(0.8.0 / 0.9.0):shot `ocr:true` 离线识别(Windows.Media.Ocr,零 token,全文+词坐标)、桌面控制面板与 `/dsh-desktop-suite/status` 状态路由。**安全取舍**(0.9.2):移除无人值守的自动盯课,改为 agent 编排 skill(skills/screen-watch/SKILL.md)。**工程质量**:修 `watch` 的 `existsSync` 未导入,清理确认机制简化后的死分支引用,状态路由版本号改读 package.json,TOOL_DESCRIPTION 压缩 63%(估算 token 900–1159 → 330–423),纯读操作不再闪状态条(0.11.2)。
 - 0.7.3(2026-12-21):`assets/icon.png`(512)改用高清源重出——`_vortex_enlarge_samples/大漩涡放大-预览512.png` 加 20% 圆角遮罩(4x 超采样),不再由 256 帧放大;`assets/icon.ico` 不变(暗核版 7 帧)。无功能改动。
 - 0.7.2(2026-12-21):图标换成工具在用的圆角漩涡(暗核版):`assets/icon.ico` 为该 7 帧 ico(16/24/32/48/64/128/256),`assets/icon.png`(512)由同一帧放大;npm 包同步。无功能改动。
 - 0.7.1(2026-12-21):`package.json` 补 `repository` 字段指向 GitHub 仓库(目录可关联 npm 映射);`assets/icon.png` 随 npm 包发布,修 npmjs 页 README 头图;README 安装段改为 `dsh plugin add` 优先、手动接入降为备选。无功能改动。
