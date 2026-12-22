@@ -190,9 +190,10 @@ switch ($A.action) {
     $propList = New-Object 'System.Collections.Generic.List[System.Windows.Automation.AutomationProperty]'
     $nameList = New-Object 'System.Collections.Generic.List[string]'
     $supported = $el.GetSupportedProperties()
+    if (@($supported).Count -eq 0) { $supported = $null }  # 退化 UIA:patterns 报空时不过滤(全订阅,读不到的由 C# 回读报"(不可读)")
     foreach ($p in $want) {
       if (-not $map.ContainsKey($p)) { Out-Err "不支持的属性「$p」(可用:Value / Name / ToggleState / RangeValue / IsOffscreen)" }
-      if ($supported -notcontains $map[$p]) { continue }
+      if ($supported -and $supported -notcontains $map[$p]) { continue }
       $propList.Add($map[$p]); $nameList.Add($p)
     }
     if ($propList.Count -eq 0) { Out-Err "该控件不支持所选属性($($want -join ' / ')),换个 ref 或换属性" }
@@ -211,7 +212,7 @@ switch ($A.action) {
       $from[$p] = $v
     }
     $timeoutMs = 300000
-    if ($A.timeoutMs) { $timeoutMs = [Math]::Max(5000, [int]$A.timeoutMs) }
+    if ($A.timeoutMs) { $timeoutMs = [Math]::Min(600000, [Math]::Max(5000, [int]$A.timeoutMs)) }
     $stopFile = ''
     if ($A.stopFile) { $stopFile = [string]$A.stopFile }
     $r = [DS.Uia]::EvWait($el, $propList.ToArray(), $nameList.ToArray(), $timeoutMs, $stopFile)
@@ -527,7 +528,7 @@ switch ($A.action) {
         $out += @{ step = $i; action = 'delay'; ok = $true }
         continue
       }
-      if ($s.action -in @('sequence', 'batch', 'course')) { $out += @{ step = $i; action = $s.action; ok = $false; error = 'sequence 内不允许嵌套' }; break }
+      if ($s.action -in @('sequence', 'batch', 'course', 'ev', 'watch')) { $out += @{ step = $i; action = $s.action; ok = $false; error = 'sequence 内不允许嵌套,也不含 ev/watch(阻塞占住 worker,请单独调用)' }; break }
       # 子动作走 Invoke-Action(返回对象不写 stdout),避免污染 worker 的逐行协议
       try {
         $subOut = @(Invoke-Action $s)

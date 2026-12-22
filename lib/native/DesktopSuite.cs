@@ -375,7 +375,7 @@ namespace DS {
     static void OnWinEvent(IntPtr h, uint eId, IntPtr hwnd, int idObj, int idChild, uint th, uint time) {
       // 只按 hwnd 过滤,不看 idObj:本机退化 UIA 下 EDIT 的 VALUECHANGE 实测带非 0/-9 的 idObj,
       // 过滤它会把命中全滤掉;hwnd 对上目标元素就够了
-      if (hwnd == _weTargetHwnd) {
+      if (_weTargetHwnd != IntPtr.Zero && hwnd == _weTargetHwnd) {  // 目标无 HWND(=0)时整路关闭,防 hwnd=0 的事件误命中
         lock (_evLock) { _evProp = "*"; }  // "*" = win-event 命中,主循环据此走回读分支
         _evHit.Set();
       }
