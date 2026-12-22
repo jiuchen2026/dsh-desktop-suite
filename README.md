@@ -153,6 +153,7 @@ DSH 会把 `dsh-desktop-suite` 加进 profile 的依赖与 `dsh.profile.bundles`
 
 ## 变更记录
 
+- 0.11.5(2026-12-22):修拦截返回值——执行位置确认与提交授权的拦截从裸字符串改为 `{ok:false, text}`;补回模式升级重问(后台→接管视为新的授权,0.11.1 简化时误删);确认选项文案改为两种场景通用。
 - 0.11.4(2026-12-22):文档重构——README 语言全面升级,变更记录合并(0.8.0–0.11.3 并入下一条)。无代码改动。
 - 0.11.3(2026-12-22):安全模型的集中升级,并收束此前数个迭代。**提交类动作一次授权**:`type` 下单/支付文字(提交订单、立即购买、确认支付、去结算等)、`click`/`invoke` 提交类按钮(提交、支付、付款、下单、结算、checkout、pay now、submit)首次执行即拦截,`ask_user_question` 问过用户后带 `submitOk:true` 重试,同窗口(或同隐藏桌面)任务内放行——与执行位置确认相互独立的两道闸。**执行位置确认简化**(0.11.1):确认一次全任务有效,删除 30 分钟时效与抢占重问(`CONSENT_TTL_MS` / `TAKEOVER_REASK_COUNT` / `TAKEOVER_REASK_WINDOW_MS` 及对应环境变量),提交类拦截与「后台不碰剪贴板」两条硬规则不变。**性能与架构**(0.10.0):batch 序列下沉 worker 内循环(消逐步管道往返)、watch 盯值、ListWindows 系统壳窗口过滤、遮挡检测、UIA CacheRequest 树遍历加速。**读屏与面板**(0.8.0 / 0.9.0):shot `ocr:true` 离线识别(Windows.Media.Ocr,零 token,全文+词坐标)、桌面控制面板与 `/dsh-desktop-suite/status` 状态路由。**安全取舍**(0.9.2):移除无人值守的自动盯课,改为 agent 编排 skill(skills/screen-watch/SKILL.md)。**工程质量**:修 `watch` 的 `existsSync` 未导入,清理确认机制简化后的死分支引用,状态路由版本号改读 package.json,TOOL_DESCRIPTION 压缩 63%(估算 token 900–1159 → 330–423),纯读操作不再闪状态条(0.11.2)。
 - 0.7.3(2026-12-21):`assets/icon.png`(512)改用高清源重出——`_vortex_enlarge_samples/大漩涡放大-预览512.png` 加 20% 圆角遮罩(4x 超采样),不再由 256 帧放大;`assets/icon.ico` 不变(暗核版 7 帧)。无功能改动。
