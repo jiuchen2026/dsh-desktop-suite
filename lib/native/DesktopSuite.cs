@@ -42,6 +42,15 @@ namespace DS {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
     [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
+
+    // ── DPI awareness(0.12.3):非 aware 进程的 SetCursorPos/mouse_event/GetWindowRect 坐标
+    // 被系统按缩放系数(如 1.5x)虚拟化,点击/截图矩形整体偏移。Per-Monitor V2 声明后全部转物理坐标。
+    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    static readonly IntPtr DPI_AWARE_PER_MONITOR_V2 = new IntPtr(-4);
+    public static void SetDpiAware() {
+      try { if (!SetProcessDpiAwarenessContext(DPI_AWARE_PER_MONITOR_V2)) SetProcessDPIAware(); } catch { try { SetProcessDPIAware(); } catch { } }
+    }
     public const uint LEFTDOWN = 0x02, LEFTUP = 0x04, WHEEL = 0x0800, KEYUP = 0x02;
     [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);

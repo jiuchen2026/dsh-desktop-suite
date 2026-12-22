@@ -37,6 +37,9 @@ if (-not $nativeOk) {
 # 预热 UIA 客户端:先在 PowerShell 里触碰一次 RootElement,UIA 会走系统自带的快速桥;
 # 若把首次调用留给 C# 遍历,进程首次树遍历要多花约 1 秒(实测 1.2s vs 0.1s)
 [void][System.Windows.Automation.AutomationElement]::RootElement
+# DPI awareness(0.12.3):进程声明 Per-Monitor V2 后,SetCursorPos / mouse_event / GetWindowRect
+# 全部走物理坐标——否则 1.5x 缩放屏上点击被虚拟化偏 1.5 倍、shot 矩形也偏。worker 常驻进程一次声明全程有效。
+[void][DS.Dsk]::SetDpiAware()
 function Out-Err([string]$msg) {
   throw $msg
 }
@@ -395,8 +398,25 @@ switch ($A.action) {
     if ($ws.Count -eq 0) { Out-Err "没找到窗口「$($A.window)」" }
     if (-not (Focus-Window $ws[0].hwnd)) { Out-Err "前台切换失败:「$($ws[0].title)」没到前台,按键已取消" }
     Focus-Content ([string]$A.window)
-    [System.Windows.Forms.SendKeys]::SendWait([string]$A.keys)
-    @{ ok = $true; action = 'key'; window = $ws[0].title; keys = $A.keys } | ConvertTo-Json -Compress
+    # 0.12.3:keys 统一加号语法(ctrl+l / enter / f5 / shift+tab),SendWait 前转成 SendKeys 记法(^l {ENTER} {F5} +{TAB})
+    $sk = [string]$A.keys
+    $parts = @($sk.Split('+') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $prefix = ''; $mainTk = $null
+    foreach ($p in $parts) {
+      $pl = $p.ToLower()
+      if ($pl -eq 'ctrl' -or $pl -eq 'control') { $prefix += '^' }
+      elseif ($pl -eq 'shift') { $prefix += '+' }
+      elseif ($pl -eq 'alt') { $prefix += '%' }
+      else { $mainTk = $p }
+    }
+    if ($mainTk) {
+      $vkMap = @{ enter='{ENTER}'; esc='{ESC}'; escape='{ESC}'; tab='{TAB}'; backspace='{BS}'; bs='{BS}'; del='{DEL}'; delete='{DEL}'; f1='{F1}'; f2='{F2}'; f3='{F3}'; f4='{F4}'; f5='{F5}'; f6='{F6}'; f7='{F7}'; f8='{F8}'; f9='{F9}'; f10='{F10}'; f11='{F11}'; f12='{F12}'; home='{HOME}'; end='{END}'; pgup='{PGUP}'; pgdn='{PGDN}'; left='{LEFT}'; right='{RIGHT}'; up='{UP}'; down='{DOWN}' }
+      $tk = $vkMap[$mainTk.ToLower()]
+      if (-not $tk) { $tk = $mainTk }
+      $sk = $prefix + $tk
+    }
+    [System.Windows.Forms.SendKeys]::SendWait($sk)
+    @{ ok = $true; action = 'key'; window = $ws[0].title; keys = $A.keys; sent = $sk } | ConvertTo-Json -Compress
   }
 
   'scroll' {
