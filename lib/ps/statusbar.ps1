@@ -1,12 +1,15 @@
 ﻿# dsh-desktop-suite statusbar.ps1 - 桌面控制执行时的屏幕状态指示
-# 设计:屏幕四边一圈霓虹光带——1px 白青高亮芯 + 7px 向外渐隐的光晕,整窗 alpha 呼吸。
-# UpdateLayeredWindow 逐像素 alpha,中央零遮挡。置顶、不激活、鼠标穿透,-Ms 后自动消失。
+# 设计:屏幕四边一圈霓虹光带——贴边 2px 亮芯 + GammaCorrection 单层渐变,整窗 alpha 呼吸。
+# UpdateLayeredWindow 逐像素 alpha,中央零遮挡。置顶、不激活、鼠标穿透。
+# -StateFile 给定时常驻(不按 -Ms 熄灭):每 50ms 轮询状态文件里的颜色名,
+# 颜色变化时用 260ms ease-out 做颜色/呼吸参数插值(不换进程、不闪断)。
 param(
   [int]$Ms = 2500,
   [int]$Glow = 22,
   [int]$GlowBottom = 42,
   [string]$Color = 'cyan',
-  [int]$OwnerPid = 0
+  [int]$OwnerPid = 0,
+  [string]$StateFile = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,7 +20,7 @@ try {
   Add-Type -AssemblyName System.Windows.Forms
   Add-Type -AssemblyName System.Drawing
 
-  Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+  Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 public class PerPixelAlpha {
@@ -32,6 +35,12 @@ public class PerPixelAlpha {
   [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr obj);
   [DllImport("user32.dll")] public static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr dst, ref POINT pDst, ref SIZE sz, IntPtr src, ref POINT pSrc, int key, ref BLENDFUNCTION bf, int flags);
   IntPtr memDc, hBitmap, old;
+  void Update(IntPtr hwnd, System.Drawing.Bitmap bmp, byte opacity) {
+    SIZE sz = new SIZE(bmp.Width, bmp.Height);
+    POINT src = new POINT(0, 0), dst = new POINT(0, 0);
+    BLENDFUNCTION bf = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = opacity, AlphaFormat = 1 };
+    UpdateLayeredWindow(hwnd, IntPtr.Zero, ref dst, ref sz, memDc, ref src, 0, ref bf, 2);
+  }
   public void SetBitmap(IntPtr hwnd, System.Drawing.Bitmap bmp, byte opacity) {
     if (hBitmap == IntPtr.Zero) {
       IntPtr screenDc = GetDC(IntPtr.Zero);
@@ -40,14 +49,18 @@ public class PerPixelAlpha {
       old = SelectObject(memDc, hBitmap);
       ReleaseDC(IntPtr.Zero, screenDc);
     }
-    SIZE sz = new SIZE(bmp.Width, bmp.Height);
-    POINT src = new POINT(0, 0), dst = new POINT(0, 0);
-    BLENDFUNCTION bf = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = opacity, AlphaFormat = 1 };
-    UpdateLayeredWindow(hwnd, IntPtr.Zero, ref dst, ref sz, memDc, ref src, 0, ref bf, 2);
+    Update(hwnd, bmp, opacity);
+  }
+  public void ReplaceBitmap(IntPtr hwnd, System.Drawing.Bitmap bmp, byte opacity) {
+    if (memDc == IntPtr.Zero) { SetBitmap(hwnd, bmp, opacity); return; }
+    if (hBitmap != IntPtr.Zero) { SelectObject(memDc, old); DeleteObject(hBitmap); hBitmap = IntPtr.Zero; }
+    hBitmap = bmp.GetHbitmap(System.Drawing.Color.FromArgb(0));
+    old = SelectObject(memDc, hBitmap);
+    Update(hwnd, bmp, opacity);
   }
   public void Cleanup() { if (hBitmap != IntPtr.Zero) { SelectObject(memDc, old); DeleteObject(hBitmap); DeleteDC(memDc); hBitmap = IntPtr.Zero; } }
 }
-'@ | Out-Null
+"@ | Out-Null
 
   $form = New-Object System.Windows.Forms.Form
   $form.FormBorderStyle = 'None'
@@ -60,44 +73,56 @@ public class PerPixelAlpha {
   $form.BackColor = [System.Drawing.Color]::Black
   $form.Text = 'dsh-desktop-suite'
 
-  # 画一帧满亮光晕:贴边 2px 亮芯 + GammaCorrection 单层渐变(视觉平滑衰减)
   # 配色按功能语义:cyan=执行中 green=成功 amber=等你确认 red=警告/错误 white=后台(低透明白,不干扰)
   $palette = @{
     cyan = @(34, 211, 238); green = @(22, 163, 74); amber = @(251, 191, 36)
     red = @(248, 113, 113); white = @(235, 240, 245)
   }
   if (-not $palette.ContainsKey($Color)) { $Color = 'cyan' }
-  $rgb = $palette[$Color]
-  $edgeA = 185; if ($Color -eq 'white') { $edgeA = 95 }  # 后台白更透明,不抢注意力
+  # 呼吸分档:执行/后台=余光级微呼吸(不抢注意,抢注意靠颜色切换);完成=快闪;确认/警告=快而明显
+  $breath = @{
+    cyan = @{ base = 140; amp = 25; rate = 0.063 }; white = @{ base = 150; amp = 20; rate = 0.063 }
+    green = @{ base = 130; amp = 100; rate = 0.31 }
+    amber = @{ base = 140; amp = 60; rate = 0.157 }; red = @{ base = 140; amp = 70; rate = 0.157 }
+  }
   if (-not $PSBoundParameters.ContainsKey('Ms')) {
     # 不带 -Ms 时按语义定时长:绿=4.5s,确认/警告=4s,执行中/后台=4.5s
     $sem = @{ green = 4500; amber = 4000; red = 4000; cyan = 4500; white = 4500 }
     if ($sem.ContainsKey($Color)) { $Ms = $sem[$Color] }
   }
-  $bmp = New-Object System.Drawing.Bitmap($wa.Width, $wa.Height)
-  $g = [System.Drawing.Graphics]::FromImage($bmp)
-  $edge = [System.Drawing.Color]::FromArgb($edgeA, $rgb[0], $rgb[1], $rgb[2])
-  $fade = [System.Drawing.Color]::FromArgb(0, $rgb[0], $rgb[1], $rgb[2])
-  foreach ($side in 'T', 'B', 'L', 'R') {
-    if ($side -eq 'T' -or $side -eq 'B') {
-      $h = $Glow
-      if ($side -eq 'B') { $h = $GlowBottom }
-      $y0 = 0; $c0 = $edge; $c1 = $fade
-      if ($side -eq 'B') { $y0 = $wa.Height - $h; $c0 = $fade; $c1 = $edge }
-      $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush((New-Object System.Drawing.Point(0, $y0)), (New-Object System.Drawing.Point(0, ($y0 + $h))), $c0, $c1)
-      $br.GammaCorrection = $true
-      $g.FillRectangle($br, 0, $y0, $wa.Width, $h)
-      $br.Dispose()
-    } else {
-      $x0 = 0; $c0 = $edge; $c1 = $fade
-      if ($side -eq 'R') { $x0 = $wa.Width - $Glow; $c0 = $fade; $c1 = $edge }
-      $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush((New-Object System.Drawing.Point($x0, 0)), (New-Object System.Drawing.Point(($x0 + $Glow), 0)), $c0, $c1)
-      $br.GammaCorrection = $true
-      $g.FillRectangle($br, $x0, 0, $Glow, $wa.Height)
-      $br.Dispose()
+
+  # 画一帧光晕:贴边亮芯 + GammaCorrection 单层渐变(视觉平滑衰减),颜色/透明度可随过渡帧变
+  function New-LampBitmap([int]$r, [int]$gr, [int]$b, [int]$ea) {
+    $nb = New-Object System.Drawing.Bitmap($wa.Width, $wa.Height)
+    $ng = [System.Drawing.Graphics]::FromImage($nb)
+    $edge = [System.Drawing.Color]::FromArgb($ea, $r, $gr, $b)
+    $fade = [System.Drawing.Color]::FromArgb(0, $r, $gr, $b)
+    foreach ($side in 'T', 'B', 'L', 'R') {
+      if ($side -eq 'T' -or $side -eq 'B') {
+        $h = $Glow
+        if ($side -eq 'B') { $h = $GlowBottom }
+        $y0 = 0; $c0 = $edge; $c1 = $fade
+        if ($side -eq 'B') { $y0 = $wa.Height - $h; $c0 = $fade; $c1 = $edge }
+        $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush((New-Object System.Drawing.Point(0, $y0)), (New-Object System.Drawing.Point(0, ($y0 + $h))), $c0, $c1)
+        $br.GammaCorrection = $true
+        $ng.FillRectangle($br, 0, $y0, $wa.Width, $h)
+        $br.Dispose()
+      } else {
+        $x0 = 0; $c0 = $edge; $c1 = $fade
+        if ($side -eq 'R') { $x0 = $wa.Width - $Glow; $c0 = $fade; $c1 = $edge }
+        $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush((New-Object System.Drawing.Point($x0, 0)), (New-Object System.Drawing.Point(($x0 + $Glow), 0)), $c0, $c1)
+        $br.GammaCorrection = $true
+        $ng.FillRectangle($br, $x0, 0, $Glow, $wa.Height)
+        $br.Dispose()
+      }
     }
+    $ng.Dispose()
+    return $nb
   }
-  $g.Dispose()
+
+  $rgb = $palette[$Color]
+  $edgeA = 185; if ($Color -eq 'white') { $edgeA = 95 }  # 后台白更透明,不抢注意力
+  $bmp = New-LampBitmap ([int]$rgb[0]) ([int]$rgb[1]) ([int]$rgb[2]) ([int]$edgeA)
 
   # 鼠标穿透(WS_EX_TRANSPARENT) + 不激活(WS_EX_NOACTIVATE) + 分层(WS_EX_LAYERED) + 不进任务栏(WS_EX_TOOLWINDOW)
   Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class SBWin2 { [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int idx); [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int idx, int val); }'
@@ -108,40 +133,90 @@ public class PerPixelAlpha {
   $alpha = New-Object PerPixelAlpha
   $alpha.SetBitmap($form.Handle, $bmp, 255)
 
-  # 呼吸分档:执行/后台=余光级微呼吸(不抢注意,抢注意靠颜色切换);完成=快闪;确认/警告=快而明显
-  $breath = @{
-    cyan = @{ base = 140; amp = 25; rate = 0.063 }; white = @{ base = 150; amp = 20; rate = 0.063 }
-    green = @{ base = 130; amp = 100; rate = 0.31 }
-    amber = @{ base = 140; amp = 60; rate = 0.157 }; red = @{ base = 140; amp = 70; rate = 0.157 }
-  }
   $bp = $breath[$Color]
   $tick = New-Object System.Windows.Forms.Timer
   $tick.Interval = 50
   $script:phase = 0.0
-  $base = $bp.base; $amp = $bp.amp; $rate = $bp.rate
+  # 当前值(过渡中连续变化)与目标值
+  $script:curR = [double]$rgb[0]; $script:curG = [double]$rgb[1]; $script:curB = [double]$rgb[2]; $script:curA = [double]$edgeA
+  $script:curBase = [double]$bp.base; $script:curAmp = [double]$bp.amp; $script:curRate = [double]$bp.rate
+  $script:transOn = $false
+  $script:transT0 = [DateTime]::UtcNow
+  $script:pending = $Color
+  $script:stateFile = $StateFile
+  $script:lampForm = $form
+  $script:lampAlpha = $alpha
+  $script:lampBmp = $bmp
+  $script:lampPalette = $palette
+  $script:lampBreath = $breath
   $tick.Add_Tick({
-    $script:phase += $rate
+    # 1) 状态文件轮询:颜色名变了才开始过渡
+    if ($script:stateFile -and (Test-Path -LiteralPath $script:stateFile)) {
+      try {
+        $c = ([IO.File]::ReadAllText($script:stateFile)).Trim()
+        if ($c -and $c -ne $script:pending -and $script:lampPalette.ContainsKey($c)) {
+          $p = $script:lampPalette[$c]; $eb = $script:lampBreath[$c]
+          $script:fromR = $script:curR; $script:fromG = $script:curG; $script:fromB = $script:curB; $script:fromA = $script:curA
+          $script:fromBase = $script:curBase; $script:fromAmp = $script:curAmp; $script:fromRate = $script:curRate
+          $script:toR = [double]$p[0]; $script:toG = [double]$p[1]; $script:toB = [double]$p[2]
+          $script:toA = [double]185; if ($c -eq 'white') { $script:toA = [double]95 }
+          $script:toBase = [double]$eb.base; $script:toAmp = [double]$eb.amp; $script:toRate = [double]$eb.rate
+          $script:transT0 = [DateTime]::UtcNow
+          $script:transOn = $true
+          $script:pending = $c
+        }
+      } catch {}
+    }
+    # 2) 过渡插值:260ms ease-out,颜色/透明度/呼吸参数一起渐变
+    $redraw = $false
+    if ($script:transOn) {
+      $el = ([DateTime]::UtcNow - $script:transT0).TotalMilliseconds
+      $pr = [Math]::Min(1.0, $el / 260.0)
+      $e = 1.0 - (1.0 - $pr) * (1.0 - $pr)
+      $script:curR = $script:fromR + ($script:toR - $script:fromR) * $e
+      $script:curG = $script:fromG + ($script:toG - $script:fromG) * $e
+      $script:curB = $script:fromB + ($script:toB - $script:fromB) * $e
+      $script:curA = $script:fromA + ($script:toA - $script:fromA) * $e
+      $script:curBase = $script:fromBase + ($script:toBase - $script:fromBase) * $e
+      $script:curAmp = $script:fromAmp + ($script:toAmp - $script:fromAmp) * $e
+      $script:curRate = $script:fromRate + ($script:toRate - $script:fromRate) * $e
+      $redraw = $true
+      if ($pr -ge 1.0) {
+        $script:curR = $script:toR; $script:curG = $script:toG; $script:curB = $script:toB; $script:curA = $script:toA
+        $script:curBase = $script:toBase; $script:curAmp = $script:toAmp; $script:curRate = $script:toRate
+        $script:transOn = $false
+      }
+    }
+    # 3) 呼吸 alpha
+    $script:phase += $script:curRate
     $v = 0.5 + 0.5 * [Math]::Sin($script:phase)
-    $a = [int]($base + $amp * $v)
-    $alpha.SetBitmap($form.Handle, $bmp, [byte]$a)
+    $a = [int]($script:curBase + $script:curAmp * $v)
+    if ($redraw) {
+      $nb = New-LampBitmap ([int][Math]::Round($script:curR)) ([int][Math]::Round($script:curG)) ([int][Math]::Round($script:curB)) ([int][Math]::Round($script:curA))
+      $script:lampAlpha.ReplaceBitmap($script:lampForm.Handle, $nb, [byte]$a)
+      try { $script:lampBmp.Dispose() } catch {}
+      $script:lampBmp = $nb
+    } else {
+      $script:lampAlpha.SetBitmap($script:lampForm.Handle, $script:lampBmp, [byte]$a)
+    }
   })
   $tick.Start()
 
   if ($Ms -gt 0) {
     $timer = New-Object System.Windows.Forms.Timer
     $timer.Interval = $Ms
-    $timer.Add_Tick({ $form.Close() })
+    $timer.Add_Tick({ $script:lampForm.Close() })
     $timer.Start()
   }
   if ($OwnerPid -gt 0) {
     $script:ownerPid = $OwnerPid
     $lifeTimer = New-Object System.Windows.Forms.Timer
     $lifeTimer.Interval = 2000
-    $lifeTimer.Add_Tick({ try { [void][System.Diagnostics.Process]::GetProcessById($script:ownerPid) } catch { $form.Close() } })
+    $lifeTimer.Add_Tick({ try { [void][System.Diagnostics.Process]::GetProcessById($script:ownerPid) } catch { $script:lampForm.Close() } })
     $lifeTimer.Start()
   }
   [System.Windows.Forms.Application]::Run($form)
   $alpha.Cleanup()
-  $bmp.Dispose()
+  try { $script:lampBmp.Dispose() } catch {}
   exit 0
 } catch { exit 1 }

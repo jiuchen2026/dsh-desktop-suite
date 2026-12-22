@@ -4,7 +4,17 @@
 
 ![npm](https://img.shields.io/npm/v/dsh-desktop-suite) ![license](https://img.shields.io/npm/l/dsh-desktop-suite) ![platform](https://img.shields.io/badge/platform-Windows-blue) ![node](https://img.shields.io/node/v/dsh-desktop-suite) ![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 
-**面向 DeepSeek Harness 的 Windows 桌面控制基础设施。** 预编译 C# 热路径与常驻 PowerShell worker 为骨架:UIA 控件树毫秒级响应,PrintWindow 直绘截图,后台操作不劫持焦点、不触碰剪贴板;完整自动化可整体迁入独立的隐藏桌面——窗口从不进入你的交互屏幕。零 npm 依赖,单包发布,`dsh plugin add` 即装。
+**给 AI 一双手——在 Windows 上，毫秒级、看得懂、不抢你的鼠标。**
+
+- **快**：UIA 控件树 1–4 ms、窗口枚举 13–19 ms、截图 80–90 ms（330 控件窗口热态实测）
+- **全**：一个 `desktop_suite` 工具、13 个动作——窗口枚举、控件树、读文字、触发控件、点击、输入、按键、滚轮、离线 OCR、截图、启停进程
+- **稳**：预编译 C# 热路径 + 常驻 PowerShell worker；1.0.0 全量回归 click×200、type×30、key×50、混合 300 次，零错误
+- **不打扰**：后台操作不抢焦点、不碰剪贴板；完整自动化可整体迁入隐藏桌面，窗口从不进入你的交互屏幕
+- **看得见**：屏幕四边一圈呼吸光带实时显示它正在干什么——青=执行中、绿=完成、琥珀=等你确认/等你停手、红=失败、白=后台
+- **有边界**：动键鼠前先问你去处，提交/支付类动作二次确认，连续失败 6 次自动暂停
+- **零依赖**：`dsh plugin add dsh-desktop-suite` 即装，无 npm 依赖、无原生编译
+
+全部能力收束在单一工具 `desktop_suite` 之下。凡涉及鼠标键盘或进程创建的调用,插件坚持授权先于动作——当前桌面后台、当前桌面接管,或独立隐藏桌面,去处由用户裁决,不设默认。
 
 全部能力收束在单一工具 `desktop_suite` 之下:窗口枚举、控件树、读文字、触发控件、点击、输入、按键、滚轮、OCR 读屏、截图、进程的创建与终结。凡涉及鼠标键盘或进程创建的调用,插件坚持授权先于动作——当前桌面后台、当前桌面接管,或独立隐藏桌面,去处由用户裁决,不设默认。
 
@@ -170,6 +180,7 @@ Copy-Item "<node_modules>\dsh-desktop-suite\skills\screen-watch\SKILL.md" "$env:
 
 ## 变更记录
 
+- 1.0.4(2026-12-23):光带切换平滑——状态条进程常驻、切色只写状态文件(%TEMP%\dsh-desktop-suite-lamp.txt),脚本每 50ms 轮询,颜色/透明度/呼吸参数用 260ms ease-out 插值过渡;不再 kill 旧灯再 spawn 新灯(那会闪断)。
 - 1.0.0(2026-12-23):连续性优化 + 循环保护。① takeover 提速:前台切换从固定 sleep 改成轮询 GetForegroundWindow(8ms 一探,最多 120ms,已在前台零等待)、最小化恢复轮询替代死等 200ms、Focus-Content 按 hwnd 缓存 UIA 元素(同一窗口只做一次子树查找,后面直接 SetFocus,失效自动重查)、type takeover 的 600ms 前置等待缩到 100ms(剪贴板写入同步提交)、click/scroll 间隔压到 20-30ms;② 礼貌让路的空闲检测(GetLastInputInfo)搬进常驻 worker 的 idle 动作,热态 2-3ms,不再每次 takeover 起一个 pwsh(300-500ms);③ 循环保护:连续失败 6 次暂停一轮并提示检查窗口/ref/参数,只防错误雪球滚成无限循环,不替模型判断该不该停;④ 状态条常亮(绿=完成·快呼吸 / 青=执行中·微呼吸 / 黄=等你 / 红=失败 / 白=后台)。
 - 0.13.3(2026-12-23):底边光带加厚——新增 -GlowBottom 参数(默认 42px,顶/左/右仍 22px),底边渐变向上延伸更厚实;同色同呼吸,只是几何更厚。
 - 0.13.2(2026-12-23):绿色改为快呼吸——玖尘明确绿色档要快呼吸(和青色执行中的微呼吸、琥珀/红的快呼吸区分靠颜色和亮度,不靠降速);颜色仍为深绿 (22,163,74) 常亮。
