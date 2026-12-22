@@ -168,6 +168,7 @@ Copy-Item "<node_modules>\dsh-desktop-suite\skills\screen-watch\SKILL.md" "$env:
 
 ## 变更记录
 
+- 0.12.10(2026-12-23):修正 takeover 超时行为——55 秒还不停手不再继续执行,而是停下、黄灯保持、返回提示让 agent 调用 ask_user_question 请用户重选控制方案(后台/接管/隐藏桌面);礼貌让路本身不变(忙则亮灯等,停手 10 秒执行)。
 - 0.12.9(2026-12-23):takeover 礼貌让路——接管动作执行前查 GetLastInputInfo(零挂钩),用户 10 秒内动过鼠标键盘就亮等待光带(amber=AI 在等你)让路,停手满 10 秒再执行;一直不停手 55 秒后放弃等待(授权在先);用户空闲时零等待直接过。lib/polite.js 新增。
 - 0.12.8(2026-12-23):安全审查修四处。① **batch 能绕过确认与提交拦截**——确认机制只查顶层动作,batch 不在检查范围,子动作带 takeover 抢鼠标、写提交类文字直接进 worker;现在 batch 含写动作时同样要过「先问去处」,子步骤命中提交类短语同样先拦(submitOk 一次放行),子步骤自带 mode 与顶层不一致直接拒(要切模式拆出来单独跑)。② **webServer 注入里裸调 effect() 未定义**——运行即 ReferenceError,面板的 status 路由从来没注册上过(0.9.0 面板半侧的 status 卡一直拿不到数据),改 webCtx.effect?()。③ **watch 期间绿光带常亮**——watch 每秒的 read 也走 call,call 出口见到状态条活着就刷新绿窗,把上一个写动作的绿光带无限续期;切色改为只对本次动作自己亮过青的调用生效。④ launch 补状态条反馈(青→绿/红,之前 launch 不走 call,写动作里唯独它没有光带)。
 - 0.12.7(2026-12-23):**真机修好状态条不显示**——spawn 的 detached:true(DETACHED_PROCESS)会让 powershell.exe 秒退 code=0(参数矩阵实测:三组 detached 全在 94-183ms 秒退,无 detached 组合正常跑满 -Ms),去掉 detached 保留 windowsHide(只压 console 黑窗),补 -STA;真实链路验证:f12 动作青亮→call 出口切绿→4.5s 正常淡出,互斥杀旧窗生效(旧窗 exit=null,新窗跑满)。
