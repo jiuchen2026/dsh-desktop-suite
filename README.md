@@ -132,6 +132,18 @@ DSH 会把 `dsh-desktop-suite` 加进 profile 的依赖与 `dsh.profile.bundles`
 
 手动 `link:` 接入时,克隆路径含中文的旧版 pnpm 曾把 link 写成 GBK 乱码、把包搬进 `.ignored`(2026-12-18 事故的根源);从 npm 装的正常路径不走这一步。
 
+### screen-watch 技能(可选,手动拷)
+
+DSH 只扫描固定几个技能根(`~/.dsh/skills`、项目 `.dsh/skills` 等),**不会自动发现插件包里的 skills/ 目录**,所以包内的 `skills/screen-watch/SKILL.md` 装完插件也不会出现在技能表,要手动拷一份到用户技能根:
+
+```
+Windows PowerShell:
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.dsh\skills\screen-watch" | Out-Null
+Copy-Item "<node_modules>\dsh-desktop-suite\skills\screen-watch\SKILL.md" "$env:USERPROFILE\.dsh\skills\screen-watch\SKILL.md" -Force
+```
+
+拷完不用重启:技能目录被 watch,下一个模型步骤就能看到 `screen-watch`。这是一个编排指引(轮询 shot+ocr 盯画面、停滞点击恢复、按词表进下一阶段),不新增工具,只教模型怎么把 `desktop_suite` 的原语串成长时间盯守流程。
+
 ## 已知限制
 
 - **win 键不支持**(SendKeys 无 Win 键语法,background 也拒绝);takeover 键名用原生 SendKeys。
@@ -153,6 +165,7 @@ DSH 会把 `dsh-desktop-suite` 加进 profile 的依赖与 `dsh.profile.bundles`
 
 ## 变更记录
 
+- 0.12.3(2026-12-22):README 安装节补 screen-watch 技能手动拷贝说明——DSH 只扫描固定技能根(~/.dsh/skills 等),不会自动发现插件包内的 skills/ 目录,SKILL.md 随包发布但装完不出现,需拷到用户技能根(watch 机制即时生效,无需重启);dsh-plugin.json 版本号跟上 0.12.2。
 - 0.12.2(2026-12-22):ev 全面检查的四个修复。① sequence/batch 拦截 ev/watch——README 一直承诺「batch/sequence 不含 ev」但代码没拦,ev 混进 batch 会阻塞 worker 直到超时;现在 sequence 步骤表与 index.js batch 预检都拒绝并提示单独调用(实测拦截立即返回,不阻塞后续步骤)。② act.ps1 侧 ev timeoutMs 补 600000 上限(index.js 层 0.12.0 就有,补齐第二道防线)。③ win-event 通道加 `_weTargetHwnd != IntPtr.Zero` 防护——订阅无 HWND 控件(WPF/网页内部元素)时目标 hwnd 为 0,原代码任何 hwnd=0 的系统事件都会误命中;防护后无 HWND 控件走纯 UIA 路。④ 退化 UIA 下 GetSupportedProperties 报空的控件不再被一刀切拒绝(patterns 空时全订阅,读不到的由 C# 回读报"(不可读)");部分支持的控件仍按能力精确过滤。**已知限制**:win-event 命中回读的 k=v 序列以分号分隔,控件值本身含分号时 to 的报告值会被截断(命中判定不受影响,对比在两侧同源快照间进行)。
 - 0.12.1(2026-12-22):ev 补 win-event 双通道——UIA PropertyChanged 在退化 provider(本机)上不转发,同类机器上 ev 只能干等超时;现在 EvWait 同时挂一层 Win32 SetWinEventHook(NAMECHANGE/STATECHANGE/VALUECHANGE,按 hwnd 过滤,该通道不依赖 UIA provider 健康度),命中后回读全部订阅属性现值、与订阅前快照对比找出变化的那个。UIA 事件正常的机器走原路(精确属性+新值),退化的机器走 win-event 路(多一次回读),两端都能等来命中。**注意**:回调需要线程泵消息,等待循环改为 Sleep+PeekMessage 泵;idObj 不过滤(退化 UIA 下 EDIT 的 VALUECHANGE 带 idObj=-4,过滤会全滤掉)。全链路实测命中:from=订阅前现值,to=宿主写入的新值。
 - 0.12.0(2026-12-22):① **修发布包编码事故**——仓库(npm 包)里的 act.ps1 与 statusbar.ps1 一直是 UTF-8 无 BOM,PowerShell 5.1 在 ANSI(936) 机器上按 GBK 读必乱码、解析失败,worker 启动即死;本地一直能跑全靠运行目录里带 BOM 的旧副本,发布版实际不可用(0.11.3 起的发布都是坏的)。现仓库内含中文的 .ps1 统一写回 UTF-8 BOM(hidden.ps1 原本就有;ocr.ps1 纯 ASCII 不受影响)。② 新增 `ev` 盯属性:订阅 UIA PropertyChanged(系统推送,非轮询),盯单控件 `props`(Value / Name / ToggleState / RangeValue / IsOffscreen,按控件支持自动过滤),命中/停止标记(同 watch 机制)/超时三态返回,订阅前先读现值入 from;`timeoutSeconds` 默认 300 上限 600(ev 阻塞占住 worker,比 watch 的 3600 收紧);仅当前桌面,batch/sequence 不含 ev。**实测注记**:本机 UIA default provider 对 Win32 HWND 控件既不暴露 ValuePattern 也不转发 PropertyChanged(与 0.6.0 记录的「Button 退化成 Pane」同源),此类环境下 ev 会一直等到超时,文案已提示退回 watch(轮询,实测可用);订阅/超时/停止标记/worker 协议路径全部实测通过,测试脚本 scripts/test-ev.mjs。
