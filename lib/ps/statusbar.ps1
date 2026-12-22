@@ -3,11 +3,15 @@
 # UpdateLayeredWindow 逐像素 alpha,中央零遮挡。置顶、不激活、鼠标穿透,-Ms 后自动消失。
 param(
   [int]$Ms = 2500,
-  [int]$Glow = 8
+  [int]$Glow = 22,
+  [string]$Color = 'cyan'
 )
 
 $ErrorActionPreference = 'Stop'
 try {
+  # 必须在第一个窗口/GDI 调用前声明 DPI aware,否则 bitmap 被虚拟化拉伸(右缘取整堆叠出条纹)
+  Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class SBDpi { [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }'
+  [SBDpi]::SetProcessDPIAware() | Out-Null
   Add-Type -AssemblyName System.Windows.Forms
   Add-Type -AssemblyName System.Drawing
 
@@ -54,29 +58,39 @@ public class PerPixelAlpha {
   $form.BackColor = [System.Drawing.Color]::Black
   $form.Text = 'dsh-desktop-suite'
 
-  # 画一帧满亮光晕:四边贴边最亮(1px 白青芯 + 贴边向外侧 0 的渐变带,向内淡出)
+  # 画一帧满亮光晕:贴边 2px 亮芯 + GammaCorrection 单层渐变(视觉平滑衰减)
+  # 配色按功能语义:cyan=执行中 green=成功 amber=等你确认 red=警告/错误 white=后台(低透明白,不干扰)
+  $palette = @{
+    cyan = @(34, 211, 238); green = @(52, 211, 153); amber = @(251, 191, 36)
+    red = @(248, 113, 113); white = @(235, 240, 245)
+  }
+  if (-not $palette.ContainsKey($Color)) { $Color = 'cyan' }
+  $rgb = $palette[$Color]
+  $edgeA = 185; if ($Color -eq 'white') { $edgeA = 95 }  # 后台白更透明,不抢注意力
+  if (-not $PSBoundParameters.ContainsKey('Ms')) {
+    # 不带 -Ms 时按语义定时长:绿=4.5s,确认/警告=4s,执行中/后台=4.5s
+    $sem = @{ green = 4500; amber = 4000; red = 4000; cyan = 4500; white = 4500 }
+    if ($sem.ContainsKey($Color)) { $Ms = $sem[$Color] }
+  }
   $bmp = New-Object System.Drawing.Bitmap($wa.Width, $wa.Height)
   $g = [System.Drawing.Graphics]::FromImage($bmp)
-  $core = [System.Drawing.Color]::FromArgb(255, 220, 250, 255)
-  $edge = [System.Drawing.Color]::FromArgb(235, 34, 211, 238)
-  $fade = [System.Drawing.Color]::FromArgb(0, 34, 211, 238)
+  $edge = [System.Drawing.Color]::FromArgb($edgeA, $rgb[0], $rgb[1], $rgb[2])
+  $fade = [System.Drawing.Color]::FromArgb(0, $rgb[0], $rgb[1], $rgb[2])
   foreach ($side in 'T', 'B', 'L', 'R') {
     if ($side -eq 'T' -or $side -eq 'B') {
       $y0 = 0; $c0 = $edge; $c1 = $fade
       if ($side -eq 'B') { $y0 = $wa.Height - $Glow; $c0 = $fade; $c1 = $edge }
       $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush((New-Object System.Drawing.Point(0, $y0)), (New-Object System.Drawing.Point(0, ($y0 + $Glow))), $c0, $c1)
+      $br.GammaCorrection = $true
       $g.FillRectangle($br, 0, $y0, $wa.Width, $Glow)
       $br.Dispose()
-      $yc = 0; if ($side -eq 'B') { $yc = $wa.Height - 2 }
-      $g.FillRectangle((New-Object System.Drawing.SolidBrush($core)), 0, $yc, $wa.Width, 2)
     } else {
       $x0 = 0; $c0 = $edge; $c1 = $fade
       if ($side -eq 'R') { $x0 = $wa.Width - $Glow; $c0 = $fade; $c1 = $edge }
       $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush((New-Object System.Drawing.Point($x0, 0)), (New-Object System.Drawing.Point(($x0 + $Glow), 0)), $c0, $c1)
+      $br.GammaCorrection = $true
       $g.FillRectangle($br, $x0, 0, $Glow, $wa.Height)
       $br.Dispose()
-      $xc = 0; if ($side -eq 'R') { $xc = $wa.Width - 2 }
-      $g.FillRectangle((New-Object System.Drawing.SolidBrush($core)), $xc, 0, 2, $wa.Height)
     }
   }
   $g.Dispose()
@@ -90,14 +104,21 @@ public class PerPixelAlpha {
   $alpha = New-Object PerPixelAlpha
   $alpha.SetBitmap($form.Handle, $bmp, 255)
 
-  # 呼吸:整窗 SourceConstantAlpha 正弦摆动(不重画位图)
+  # 呼吸分档:执行/后台=余光级微呼吸(不抢注意,抢注意靠颜色切换);完成=快闪;确认/警告=快而明显
+  $breath = @{
+    cyan = @{ base = 140; amp = 25; rate = 0.063 }; white = @{ base = 150; amp = 20; rate = 0.063 }
+    green = @{ base = 130; amp = 100; rate = 0.31 }
+    amber = @{ base = 140; amp = 60; rate = 0.157 }; red = @{ base = 140; amp = 70; rate = 0.157 }
+  }
+  $bp = $breath[$Color]
   $tick = New-Object System.Windows.Forms.Timer
   $tick.Interval = 50
   $script:phase = 0.0
+  $base = $bp.base; $amp = $bp.amp; $rate = $bp.rate
   $tick.Add_Tick({
-    $script:phase += 0.22
+    $script:phase += $rate
     $v = 0.5 + 0.5 * [Math]::Sin($script:phase)
-    $a = [int](110 + 145 * $v)
+    $a = [int]($base + $amp * $v)
     $alpha.SetBitmap($form.Handle, $bmp, [byte]$a)
   })
   $tick.Start()

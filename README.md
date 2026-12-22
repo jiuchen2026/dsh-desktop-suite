@@ -168,6 +168,7 @@ Copy-Item "<node_modules>\dsh-desktop-suite\skills\screen-watch\SKILL.md" "$env:
 
 ## 变更记录
 
+- 0.12.6(2026-12-23):状态条切色判定落地——写动作执行中亮青色光带,动作完成在 call 出口切绿(成功,4.5s)或红(失败,4s);拒绝路径(consent 未给/ref 过期/参数缺失)不再亮条(青的 spawn 延迟到 call 首次真正执行,懒亮);同窗口互斥(新状态条先杀旧的,避免青绿两窗叠加);顺带修掉旧 spawn 传 -Text 的 bug(新版 param 无 Text,进程直接死,真实链路状态条早就没在工作);绿档时长按语义定 4.5s。
 - 0.12.5(2026-12-22):**阻断修复**——package.json 的 exports 缺 "." 入口,Node 规定有 exports 时 "." 未定义则整个包不可 import(ERR_PACKAGE_PATH_NOT_EXPORTED),DSH 严格校验下插件加载直接失败;0.9.0 加 ./client 时埋的雷。现 exports 补 ".": "./lib/index.js"。
 
 - 0.12.4(2026-12-22):真实环境实测(GitHub 开星标页)坐实的三个修复。① **DPI awareness**——非 aware 进程的 SetCursorPos/mouse_event/GetWindowRect 坐标被系统按缩放系数虚拟化,1.5x 屏上 click 坐标点偏 1.5 倍、shot 窗口矩形也缩水;DesktopSuite.cs 新增 SetDpiAware()(SetProcessDpiAwarenessContext Per-Monitor V2,失败退 SetProcessDPIAware),act.ps1 启动即声明,worker 常驻进程一次全程有效。实测:记事本菜单项点击命中目标,shot 尺寸从虚拟化 1295x695 变物理 1946x1106。② **takeover key 统一加号语法**——takeover 分支原样 SendWait(keys),加号写法 ctrl+l 会被 SendKeys 当字面文本打出(实测地址栏打进 "ctrlLenter");现在 SendWait 前把 ctrl+l / enter / f5 / shift+tab 转成 ^l {ENTER} {F5} +{TAB},与 background 的 PostMessage 语法一致,返回加 sent 字段。③ TOOL_DESCRIPTION 写明 keys 语法与「连续多步务必 batch」(单次 takeover 动作各起独立进程,焦点不连续;batch 在常驻 worker 内连续执行)。
