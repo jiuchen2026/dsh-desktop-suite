@@ -168,6 +168,7 @@ Copy-Item "<node_modules>\dsh-desktop-suite\skills\screen-watch\SKILL.md" "$env:
 
 ## 变更记录
 
+- 0.12.8(2026-12-23):安全审查修四处。① **batch 能绕过确认与提交拦截**——确认机制只查顶层动作,batch 不在检查范围,子动作带 takeover 抢鼠标、写提交类文字直接进 worker;现在 batch 含写动作时同样要过「先问去处」,子步骤命中提交类短语同样先拦(submitOk 一次放行),子步骤自带 mode 与顶层不一致直接拒(要切模式拆出来单独跑)。② **webServer 注入里裸调 effect() 未定义**——运行即 ReferenceError,面板的 status 路由从来没注册上过(0.9.0 面板半侧的 status 卡一直拿不到数据),改 webCtx.effect?()。③ **watch 期间绿光带常亮**——watch 每秒的 read 也走 call,call 出口见到状态条活着就刷新绿窗,把上一个写动作的绿光带无限续期;切色改为只对本次动作自己亮过青的调用生效。④ launch 补状态条反馈(青→绿/红,之前 launch 不走 call,写动作里唯独它没有光带)。
 - 0.12.7(2026-12-23):**真机修好状态条不显示**——spawn 的 detached:true(DETACHED_PROCESS)会让 powershell.exe 秒退 code=0(参数矩阵实测:三组 detached 全在 94-183ms 秒退,无 detached 组合正常跑满 -Ms),去掉 detached 保留 windowsHide(只压 console 黑窗),补 -STA;真实链路验证:f12 动作青亮→call 出口切绿→4.5s 正常淡出,互斥杀旧窗生效(旧窗 exit=null,新窗跑满)。
 - 0.12.6(2026-12-23):状态条切色判定落地——写动作执行中亮青色光带,动作完成在 call 出口切绿(成功,4.5s)或红(失败,4s);拒绝路径(consent 未给/ref 过期/参数缺失)不再亮条(青的 spawn 延迟到 call 首次真正执行,懒亮);同窗口互斥(新状态条先杀旧的,避免青绿两窗叠加);顺带修掉旧 spawn 传 -Text 的 bug(新版 param 无 Text,进程直接死,真实链路状态条早就没在工作);绿档时长按语义定 4.5s。
 - 0.12.5(2026-12-22):**阻断修复**——package.json 的 exports 缺 "." 入口,Node 规定有 exports 时 "." 未定义则整个包不可 import(ERR_PACKAGE_PATH_NOT_EXPORTED),DSH 严格校验下插件加载直接失败;0.9.0 加 ./client 时埋的雷。现 exports 补 ".": "./lib/index.js"。
