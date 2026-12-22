@@ -121,7 +121,7 @@ background 的边界在自绘界面:Chromium/Electron/游戏对 PostMessage 与 
 | close | 按 pid 结束进程(launch 的返回值里有 pid) |
 | batch | 批量动作:一次调用顺序执行多个动作(agent 决策一次本地连跑),每步结果逐条返回,失败即停 |
 | watch | 盯值:阻塞等待某控件文字变化,变了立即返回新旧值(最长 1 小时,标记可终止) |
-| ev | 盯属性:订阅控件 UIA 属性变化(PropertyChanged + win-event 双通道),属性值变了返回新旧值;timeoutSeconds 最长 600 秒;不能进 batch/watch 并发块 |
+| ev | 盯属性:订阅控件 UIA 属性变化(PropertyChanged + win-event 双通道),属性值变了返回新旧值;timeoutSeconds 最长 600 秒;阻塞等待,不能进 batch |
 | lamp | 状态灯信号：`color`=green(任务成功，绿闪 5 秒后熄灭)/red(警告错误，常亮)/amber(等你确认)/cyan/white(执行/后台底色，30 秒无动作自动熄灭)/off(立即熄灯) |
 
 ## 长时间盯守:编排,而非守护
