@@ -35,7 +35,6 @@
 设计立场只有一句:有真实世界后果的动作,默认答案是「不」。
 
 `click` / `type` / `key` / `scroll` / `launch` 这五个动作,既没传 `mode` 也没传 `desktop` 时会被拦下,返回一段选项文本,由模型调 `ask_user_question` 询问。用户选完,带着明确选择重试:
-`click` / `type` / `key` / `scroll` / `launch` 这五个动作,既没传 `mode` 也没传 `desktop` 时会被拦下,返回一段选项文本,由模型调 `ask_user_question` 询问。用户选完,带着明确选择重试:
 
 | 用户选择 | 重试时传的参数 | 实际行为 |
 |---|---|---|
@@ -156,6 +155,9 @@ Copy-Item "<node_modules>\dsh-desktop-suite\skills\screen-watch\SKILL.md" "$env:
 - 当前桌面首个动作需等 worker 启动(约 0.5 秒);之后同一 worker 内实测 `list_windows` 约 20–30ms、`tree` 约 16–17ms、`shot` 约 90ms(0.4.x 每次起独立进程约 475ms 以上)。隐藏桌面首个动作要拉起该桌面的 worker(约 0.75 秒,旧版每动作约 1 秒),热态 `tree` 约 1–4ms、`shot` 约 80ms。330 个控件的压力窗口实测 `tree`:旧版 PowerShell 递归 218–245ms,新版 C# 110–156ms,输出节点与旧版一致。worker 崩溃或单次超时会自动重置,下一次调用重新拉起。
 - `type` background 的 WM_SETTEXT 是整段替换,不是追加;要模拟逐字输入用 takeover。
 - `close` 用 `process.kill`(TerminateProcess);不会替应用保存文档。
+- **Chromium / WebView2 / Electron 窗口**:网页内容不在 UIA 树里(tree 只给壳级控件,稀疏时返回会提示);`takeover` 的 `type`/`key` 在页内输入框可能**假成功**——返回已发送但值没变,返回文案已标「是否生效未校验」,Chromium 窗口(类名 Chrome_WidgetWin*)还会提示键盘通道可能无效。值没变就用 CDP `Input.insertText` 写值,鼠标点击照旧用插件。别把「已发送」当「已生效」。
+- **0.12.x 起 `click` 不再返回 hit/snapped/覆盖报告**(旧拆分版 desktop_click 在 DPI 150% 下的 UIA hit 误报已随重写移除)。三套坐标:截图 PNG=物理像素 1:1;UIA rect=逻辑像素;`click` 的 x/y=屏幕物理像素(DPI 150% 时逻辑坐标 ×1.5)。
+- **OCR 只做辅助读屏**:低清晰度或缩放 150% 下中文会认错(任务链→任务涟、流程挂机→窜自动化),关键判断以 UIA/CDP 为准。
 
 ## type 的剪贴板通道
 
@@ -168,6 +170,7 @@ Copy-Item "<node_modules>\dsh-desktop-suite\skills\screen-watch\SKILL.md" "$env:
 
 ## 变更记录
 
+- 0.13.0(2026-12-23):按实测报告(Edge+WebView2 面板 UI 测试)加固反馈可信度——(1) type/key takeover 返回改为「已发送粘贴/已按下,是否生效未校验」,Chromium/WebView2 窗口(类名 Chrome_WidgetWin*)附提示键盘通道可能无效、改用 CDP Input.insertText;(2) tree 结果稀疏(≤8 控件且未过滤)提示自绘窗口,建议 shot+takeover click + CDP;(3) invoke 支持 nth 选第 N 个匹配、命中多个返回总数、匹配失败给候选名;(4) README 已知限制补 Chromium/WebView2 键盘通道、hit 报告已移除、三套坐标口径、OCR 辅助定位;(5) 去重 README 重复行与 0.12.3 重复条目。
 - 0.12.10(2026-12-23):修正 takeover 超时行为——55 秒还不停手不再继续执行,而是停下、黄灯保持、返回提示让 agent 调用 ask_user_question 请用户重选控制方案(后台/接管/隐藏桌面);礼貌让路本身不变(忙则亮灯等,停手 10 秒执行)。
 - 0.12.9(2026-12-23):takeover 礼貌让路——接管动作执行前查 GetLastInputInfo(零挂钩),用户 10 秒内动过鼠标键盘就亮等待光带(amber=AI 在等你)让路,停手满 10 秒再执行;一直不停手 55 秒后放弃等待(授权在先);用户空闲时零等待直接过。lib/polite.js 新增。
 - 0.12.8(2026-12-23):安全审查修四处。① **batch 能绕过确认与提交拦截**——确认机制只查顶层动作,batch 不在检查范围,子动作带 takeover 抢鼠标、写提交类文字直接进 worker;现在 batch 含写动作时同样要过「先问去处」,子步骤命中提交类短语同样先拦(submitOk 一次放行),子步骤自带 mode 与顶层不一致直接拒(要切模式拆出来单独跑)。② **webServer 注入里裸调 effect() 未定义**——运行即 ReferenceError,面板的 status 路由从来没注册上过(0.9.0 面板半侧的 status 卡一直拿不到数据),改 webCtx.effect?()。③ **watch 期间绿光带常亮**——watch 每秒的 read 也走 call,call 出口见到状态条活着就刷新绿窗,把上一个写动作的绿光带无限续期;切色改为只对本次动作自己亮过青的调用生效。④ launch 补状态条反馈(青→绿/红,之前 launch 不走 call,写动作里唯独它没有光带)。
@@ -176,7 +179,6 @@ Copy-Item "<node_modules>\dsh-desktop-suite\skills\screen-watch\SKILL.md" "$env:
 - 0.12.5(2026-12-22):**阻断修复**——package.json 的 exports 缺 "." 入口,Node 规定有 exports 时 "." 未定义则整个包不可 import(ERR_PACKAGE_PATH_NOT_EXPORTED),DSH 严格校验下插件加载直接失败;0.9.0 加 ./client 时埋的雷。现 exports 补 ".": "./lib/index.js"。
 
 - 0.12.4(2026-12-22):真实环境实测(GitHub 开星标页)坐实的三个修复。① **DPI awareness**——非 aware 进程的 SetCursorPos/mouse_event/GetWindowRect 坐标被系统按缩放系数虚拟化,1.5x 屏上 click 坐标点偏 1.5 倍、shot 窗口矩形也缩水;DesktopSuite.cs 新增 SetDpiAware()(SetProcessDpiAwarenessContext Per-Monitor V2,失败退 SetProcessDPIAware),act.ps1 启动即声明,worker 常驻进程一次全程有效。实测:记事本菜单项点击命中目标,shot 尺寸从虚拟化 1295x695 变物理 1946x1106。② **takeover key 统一加号语法**——takeover 分支原样 SendWait(keys),加号写法 ctrl+l 会被 SendKeys 当字面文本打出(实测地址栏打进 "ctrlLenter");现在 SendWait 前把 ctrl+l / enter / f5 / shift+tab 转成 ^l {ENTER} {F5} +{TAB},与 background 的 PostMessage 语法一致,返回加 sent 字段。③ TOOL_DESCRIPTION 写明 keys 语法与「连续多步务必 batch」(单次 takeover 动作各起独立进程,焦点不连续;batch 在常驻 worker 内连续执行)。
-- 0.12.3(2026-12-22):README 安装节补 screen-watch 技能手动拷贝说明——DSH 只扫描固定技能根(~/.dsh/skills 等),不会自动发现插件包内的 skills/ 目录,SKILL.md 随包发布但装完不出现。
 
 - 0.12.3(2026-12-22):README 安装节补 screen-watch 技能手动拷贝说明——DSH 只扫描固定技能根(~/.dsh/skills 等),不会自动发现插件包内的 skills/ 目录,SKILL.md 随包发布但装完不出现,需拷到用户技能根(watch 机制即时生效,无需重启);dsh-plugin.json 版本号跟上 0.12.2。
 - 0.12.2(2026-12-22):ev 全面检查的四个修复。① sequence/batch 拦截 ev/watch——README 一直承诺「batch/sequence 不含 ev」但代码没拦,ev 混进 batch 会阻塞 worker 直到超时;现在 sequence 步骤表与 index.js batch 预检都拒绝并提示单独调用(实测拦截立即返回,不阻塞后续步骤)。② act.ps1 侧 ev timeoutMs 补 600000 上限(index.js 层 0.12.0 就有,补齐第二道防线)。③ win-event 通道加 `_weTargetHwnd != IntPtr.Zero` 防护——订阅无 HWND 控件(WPF/网页内部元素)时目标 hwnd 为 0,原代码任何 hwnd=0 的系统事件都会误命中;防护后无 HWND 控件走纯 UIA 路。④ 退化 UIA 下 GetSupportedProperties 报空的控件不再被一刀切拒绝(patterns 空时全订阅,读不到的由 C# 回读报"(不可读)");部分支持的控件仍按能力精确过滤。**已知限制**:win-event 命中回读的 k=v 序列以分号分隔,控件值本身含分号时 to 的报告值会被截断(命中判定不受影响,对比在两侧同源快照间进行)。

@@ -351,7 +351,8 @@ switch ($A.action) {
     [System.Windows.Forms.SendKeys]::SendWait('^v')
     Start-Sleep -Milliseconds 200
     $via = if ($A.clipReady) { 'clipboard(host)' } else { 'clipboard(ps)' }
-    @{ ok = $true; action = 'type'; window = $ws[0].title; chars = $textValue.Length; via = $via } | ConvertTo-Json -Compress
+      $chromium = $false; try { $chromium = ([System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$ws[0].hwnd).Current.ClassName -like 'Chrome_WidgetWin*') } catch { }
+    @{ ok = $true; action = 'type'; window = $ws[0].title; chars = $textValue.Length; via = $via; chromium = $chromium } | ConvertTo-Json -Compress
   }
 
   'key' {
@@ -416,7 +417,8 @@ switch ($A.action) {
       $sk = $prefix + $tk
     }
     [System.Windows.Forms.SendKeys]::SendWait($sk)
-    @{ ok = $true; action = 'key'; window = $ws[0].title; keys = $A.keys; sent = $sk } | ConvertTo-Json -Compress
+      $chromium = $false; try { $chromium = ([System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$ws[0].hwnd).Current.ClassName -like 'Chrome_WidgetWin*') } catch { }
+    @{ ok = $true; action = 'key'; window = $ws[0].title; keys = $A.keys; sent = $sk; chromium = $chromium } | ConvertTo-Json -Compress
   }
 
   'scroll' {
@@ -569,22 +571,34 @@ switch ($A.action) {
   'invoke' {
     $substr = [string]$A.window
     if (-not $substr) { Out-Err 'invoke 需要 window 参数(标题子串)' }
-    $el = $null
+    $el = $null; $matched = 0
     if ($A.ref) {
       try { $el = Get-TargetElement $substr ([string]$A.ref) } catch { Out-Err $_.Exception.Message }
     } elseif ($A.name) {
-      # 按可见名找控件:精确匹配优先,退回包含匹配;只考虑树里第一个命中的
+      # 按可见名找控件:精确匹配优先,退回包含匹配;nth(1 起)选第几个匹配
       try { $root = Get-TargetElement $substr '' } catch { Out-Err $_.Exception.Message }
       $nmL = ([string]$A.name).ToLower()
       $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+      $exact = New-Object System.Collections.ArrayList
+      $loose = New-Object System.Collections.ArrayList
       foreach ($k in $all) {
         $kn = $null; try { $kn = $k.Current.Name } catch { }
         if (-not $kn) { continue }
         $kl = $kn.ToLower()
-        if ($kl -eq $nmL) { $el = $k; break }
-        if (-not $el -and $kl.Contains($nmL)) { $el = $k }
+        if ($kl -eq $nmL) { [void]$exact.Add($k) }
+        elseif ($kl.Contains($nmL)) { [void]$loose.Add($k) }
       }
-      if (-not $el) { Out-Err "窗口里没找到名字含「$($A.name)」的控件——先 tree 看看有什么" }
+      $pool = if ($exact.Count -gt 0) { $exact } else { $loose }
+      $nth = 1; if ($null -ne $A.nth -and [int]$A.nth -ge 1) { $nth = [int]$A.nth }
+      if ($pool.Count -eq 0) {
+        $candNames = @()
+        foreach ($k in $all) { $kn2 = $null; try { $kn2 = $k.Current.Name } catch { }; if ($kn2) { $candNames += $kn2; if ($candNames.Count -ge 12) { break } } }
+        $candText = if ($candNames.Count -gt 0) { '候选: ' + ($candNames -join ' | ') } else { '树里没有可命名的控件,用 tree 拿 ref 试试' }
+        Out-Err "窗口里没找到名字含「$($A.name)」的控件。$candText"
+      }
+      if ($nth -gt $pool.Count) { Out-Err "名字含「$($A.name)」的控件命中 $($pool.Count) 个,nth=$nth 超了(精确匹配优先;可用 tree 拿 ref)" }
+      $el = $pool[$nth - 1]
+      $matched = $pool.Count
     } else { Out-Err 'invoke 需要 ref(tree 的控件编号)或 name(控件可见名)' }
     # 纯 UIA 调用,不回退鼠标:没有可自动化模式就明说
     $used = $null
@@ -614,7 +628,7 @@ switch ($A.action) {
     if (-not $used) { Out-Err '该控件不支持可自动化的调用模式(Invoke/Toggle/Select/ExpandCollapse/Legacy 全没有)——用 click 点它' }
     $nm = ''; try { $nm = $el.Current.Name } catch { }
     $ty = ''; try { $ty = $el.Current.ControlType.ProgrammaticName -replace 'ControlType\.','' } catch { }
-    @{ ok = $true; action = 'invoke'; window = [string]$A.window; name = $nm; type = $ty; via = $used } | ConvertTo-Json -Compress
+    @{ ok = $true; action = 'invoke'; window = [string]$A.window; name = $nm; type = $ty; via = $used; matched = $matched } | ConvertTo-Json -Compress
   }
 
   default {
