@@ -4,7 +4,8 @@
 param(
   [int]$Ms = 2500,
   [int]$Glow = 22,
-  [string]$Color = 'cyan'
+  [string]$Color = 'cyan',
+  [int]$OwnerPid = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,7 +62,7 @@ public class PerPixelAlpha {
   # 画一帧满亮光晕:贴边 2px 亮芯 + GammaCorrection 单层渐变(视觉平滑衰减)
   # 配色按功能语义:cyan=执行中 green=成功 amber=等你确认 red=警告/错误 white=后台(低透明白,不干扰)
   $palette = @{
-    cyan = @(34, 211, 238); green = @(52, 211, 153); amber = @(251, 191, 36)
+    cyan = @(34, 211, 238); green = @(22, 163, 74); amber = @(251, 191, 36)
     red = @(248, 113, 113); white = @(235, 240, 245)
   }
   if (-not $palette.ContainsKey($Color)) { $Color = 'cyan' }
@@ -107,7 +108,7 @@ public class PerPixelAlpha {
   # 呼吸分档:执行/后台=余光级微呼吸(不抢注意,抢注意靠颜色切换);完成=快闪;确认/警告=快而明显
   $breath = @{
     cyan = @{ base = 140; amp = 25; rate = 0.063 }; white = @{ base = 150; amp = 20; rate = 0.063 }
-    green = @{ base = 130; amp = 100; rate = 0.31 }
+    green = @{ base = 150; amp = 16; rate = 0.031 }
     amber = @{ base = 140; amp = 60; rate = 0.157 }; red = @{ base = 140; amp = 70; rate = 0.157 }
   }
   $bp = $breath[$Color]
@@ -123,10 +124,19 @@ public class PerPixelAlpha {
   })
   $tick.Start()
 
-  $timer = New-Object System.Windows.Forms.Timer
-  $timer.Interval = $Ms
-  $timer.Add_Tick({ $form.Close() })
-  $timer.Start()
+  if ($Ms -gt 0) {
+    $timer = New-Object System.Windows.Forms.Timer
+    $timer.Interval = $Ms
+    $timer.Add_Tick({ $form.Close() })
+    $timer.Start()
+  }
+  if ($OwnerPid -gt 0) {
+    $script:ownerPid = $OwnerPid
+    $lifeTimer = New-Object System.Windows.Forms.Timer
+    $lifeTimer.Interval = 2000
+    $lifeTimer.Add_Tick({ try { [void][System.Diagnostics.Process]::GetProcessById($script:ownerPid) } catch { $form.Close() } })
+    $lifeTimer.Start()
+  }
   [System.Windows.Forms.Application]::Run($form)
   $alpha.Cleanup()
   $bmp.Dispose()
