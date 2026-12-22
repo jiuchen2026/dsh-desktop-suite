@@ -146,6 +146,7 @@ Copy-Item "<node_modules>\dsh-desktop-suite\skills\screen-watch\SKILL.md" "$env:
 
 ## 已知限制
 
+- **环境前提**:Windows 10/11(插件声明 `os: ["win32"]`)。运行依赖 PowerShell 5.1 与 UIA 框架,两者均为系统内置组件(Win10 1607 起 PowerShell 5.1 出厂自带,UIAutomationClient 自 .NET Framework 3.0/Win7 起),正常电脑零安装;极端精简系统(部分 IoT/LTSC N)砍掉 PowerShell 的属罕见例外。「UIA 退化」不是环境问题:部分应用对 UIA provider 实现得烂(控件不暴露 pattern、事件不转发),任何机器都会碰到,`ev` 的 win-event 双通道已兼容这类应用。
 - **win 键不支持**(SendKeys 无 Win 键语法,background 也拒绝);takeover 键名用原生 SendKeys。
 - ps1 必须**带 UTF-8 BOM**:Windows PowerShell 5.1 对无 BOM 文件按 GBK 解析,中文串直接劈语法;**每次用 edit/apply_patch 改 ps1 后必须补 BOM**。
 - `click`/`key` 的 background ref 由 act.ps1 自己按路径重新定位 UIA 控件(界面变了会报 ref 过期,重新 tree);takeover 的 ref→坐标依赖内存缓存(最近 16 个窗口)。
