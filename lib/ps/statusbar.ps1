@@ -1,16 +1,47 @@
 ﻿# dsh-desktop-suite statusbar.ps1 - 桌面控制执行时的屏幕状态指示
-# 设计:屏幕四边一圈细发光边框(呼吸),中央零遮挡——业界通用模式
-# (Windows.Graphics.Capture 黄框 / macOS 听写边框 / ScreenRim 呼吸彩边的同款思路)。
-# 置顶、不激活、鼠标穿透,-Ms 后自动消失。
+# 设计:屏幕四边一圈霓虹光带——1px 白青高亮芯 + 7px 向外渐隐的光晕,整窗 alpha 呼吸。
+# UpdateLayeredWindow 逐像素 alpha,中央零遮挡。置顶、不激活、鼠标穿透,-Ms 后自动消失。
 param(
   [int]$Ms = 2500,
-  [int]$Thickness = 5
+  [int]$Glow = 8
 )
 
 $ErrorActionPreference = 'Stop'
 try {
   Add-Type -AssemblyName System.Windows.Forms
   Add-Type -AssemblyName System.Drawing
+
+  Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public class PerPixelAlpha {
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; public POINT(int x, int y) { X = x; Y = y; } }
+  [StructLayout(LayoutKind.Sequential)] public struct SIZE { public int CX, CY; public SIZE(int cx, int cy) { CX = cx; CY = cy; } }
+  [StructLayout(LayoutKind.Sequential)] public struct BLENDFUNCTION { public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat; }
+  [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
+  [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h, IntPtr dc);
+  [DllImport("gdi32.dll")] public static extern IntPtr CreateCompatibleDC(IntPtr dc);
+  [DllImport("gdi32.dll")] public static extern bool DeleteDC(IntPtr dc);
+  [DllImport("gdi32.dll")] public static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
+  [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr obj);
+  [DllImport("user32.dll")] public static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr dst, ref POINT pDst, ref SIZE sz, IntPtr src, ref POINT pSrc, int key, ref BLENDFUNCTION bf, int flags);
+  IntPtr memDc, hBitmap, old;
+  public void SetBitmap(IntPtr hwnd, System.Drawing.Bitmap bmp, byte opacity) {
+    if (hBitmap == IntPtr.Zero) {
+      IntPtr screenDc = GetDC(IntPtr.Zero);
+      memDc = CreateCompatibleDC(screenDc);
+      hBitmap = bmp.GetHbitmap(System.Drawing.Color.FromArgb(0));
+      old = SelectObject(memDc, hBitmap);
+      ReleaseDC(IntPtr.Zero, screenDc);
+    }
+    SIZE sz = new SIZE(bmp.Width, bmp.Height);
+    POINT src = new POINT(0, 0), dst = new POINT(0, 0);
+    BLENDFUNCTION bf = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = opacity, AlphaFormat = 1 };
+    UpdateLayeredWindow(hwnd, IntPtr.Zero, ref dst, ref sz, memDc, ref src, 0, ref bf, 2);
+  }
+  public void Cleanup() { if (hBitmap != IntPtr.Zero) { SelectObject(memDc, old); DeleteObject(hBitmap); DeleteDC(memDc); hBitmap = IntPtr.Zero; } }
+}
+'@ | Out-Null
 
   $form = New-Object System.Windows.Forms.Form
   $form.FormBorderStyle = 'None'
@@ -20,38 +51,54 @@ try {
   $form.Location = New-Object System.Drawing.Point(($wa.X), ($wa.Y))
   $form.TopMost = $true
   $form.ShowInTaskbar = $false
-  # 色键透明:品红做全窗透明底,四边 Panel 用青色实色
-  $form.BackColor = [System.Drawing.Color]::Magenta
-  $form.TransparencyKey = [System.Drawing.Color]::Magenta
+  $form.BackColor = [System.Drawing.Color]::Black
   $form.Text = 'dsh-desktop-suite'
 
-  $script:panels = @()
-  foreach ($edge in 'Top', 'Bottom', 'Left', 'Right') {
-    $p = New-Object System.Windows.Forms.Panel
-    if ($edge -eq 'Top') { $p.SetBounds(0, 0, $wa.Width, $Thickness) }
-    elseif ($edge -eq 'Bottom') { $p.SetBounds(0, ($wa.Height - $Thickness), $wa.Width, $Thickness) }
-    elseif ($edge -eq 'Left') { $p.SetBounds(0, 0, $Thickness, $wa.Height) }
-    else { $p.SetBounds(($wa.Width - $Thickness), 0, $Thickness, $wa.Height) }
-    $p.BackColor = [System.Drawing.Color]::FromArgb(34, 211, 238)
-    $form.Controls.Add($p)
-    $script:panels += $p
+  # 画一帧满亮光晕:四边贴边最亮(1px 白青芯 + 贴边向外侧 0 的渐变带,向内淡出)
+  $bmp = New-Object System.Drawing.Bitmap($wa.Width, $wa.Height)
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $core = [System.Drawing.Color]::FromArgb(255, 220, 250, 255)
+  $edge = [System.Drawing.Color]::FromArgb(235, 34, 211, 238)
+  $fade = [System.Drawing.Color]::FromArgb(0, 34, 211, 238)
+  foreach ($side in 'T', 'B', 'L', 'R') {
+    if ($side -eq 'T' -or $side -eq 'B') {
+      $y0 = 0; $c0 = $edge; $c1 = $fade
+      if ($side -eq 'B') { $y0 = $wa.Height - $Glow; $c0 = $fade; $c1 = $edge }
+      $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush((New-Object System.Drawing.Point(0, $y0)), (New-Object System.Drawing.Point(0, ($y0 + $Glow))), $c0, $c1)
+      $g.FillRectangle($br, 0, $y0, $wa.Width, $Glow)
+      $br.Dispose()
+      $yc = 0; if ($side -eq 'B') { $yc = $wa.Height - 2 }
+      $g.FillRectangle((New-Object System.Drawing.SolidBrush($core)), 0, $yc, $wa.Width, 2)
+    } else {
+      $x0 = 0; $c0 = $edge; $c1 = $fade
+      if ($side -eq 'R') { $x0 = $wa.Width - $Glow; $c0 = $fade; $c1 = $edge }
+      $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush((New-Object System.Drawing.Point($x0, 0)), (New-Object System.Drawing.Point(($x0 + $Glow), 0)), $c0, $c1)
+      $g.FillRectangle($br, $x0, 0, $Glow, $wa.Height)
+      $br.Dispose()
+      $xc = 0; if ($side -eq 'R') { $xc = $wa.Width - 2 }
+      $g.FillRectangle((New-Object System.Drawing.SolidBrush($core)), $xc, 0, 2, $wa.Height)
+    }
   }
+  $g.Dispose()
 
-  # 鼠标穿透(WS_EX_TRANSPARENT) + 不激活(WS_EX_NOACTIVATE) + 不进任务栏(WS_EX_TOOLWINDOW)
-  Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class SBWin { [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int idx); [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int idx, int val); }'
-  $style = [SBWin]::GetWindowLong($form.Handle, -20)
-  [SBWin]::SetWindowLong($form.Handle, -20, ($style -bor 0x80000 -bor 0x20 -bor 0x80))
+  # 鼠标穿透(WS_EX_TRANSPARENT) + 不激活(WS_EX_NOACTIVATE) + 分层(WS_EX_LAYERED) + 不进任务栏(WS_EX_TOOLWINDOW)
+  Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class SBWin2 { [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int idx); [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int idx, int val); }'
+  $style = [SBWin2]::GetWindowLong($form.Handle, -20)
+  [SBWin2]::SetWindowLong($form.Handle, -20, ($style -bor 0x80000 -bor 0x20 -bor 0x80))
 
-  # 呼吸:边框亮度按正弦在暗青与亮青间摆动
+  $form.Show()
+  $alpha = New-Object PerPixelAlpha
+  $alpha.SetBitmap($form.Handle, $bmp, 255)
+
+  # 呼吸:整窗 SourceConstantAlpha 正弦摆动(不重画位图)
   $tick = New-Object System.Windows.Forms.Timer
-  $tick.Interval = 60
+  $tick.Interval = 50
   $script:phase = 0.0
   $tick.Add_Tick({
-    $script:phase += 0.5
+    $script:phase += 0.22
     $v = 0.5 + 0.5 * [Math]::Sin($script:phase)
-    $r = [int](12 + 22 * $v); $g = [int](90 + 121 * $v); $b = [int](105 + 133 * $v)
-    $c = [System.Drawing.Color]::FromArgb($r, $g, $b)
-    foreach ($p in $script:panels) { $p.BackColor = $c }
+    $a = [int](110 + 145 * $v)
+    $alpha.SetBitmap($form.Handle, $bmp, [byte]$a)
   })
   $tick.Start()
 
@@ -60,5 +107,7 @@ try {
   $timer.Add_Tick({ $form.Close() })
   $timer.Start()
   [System.Windows.Forms.Application]::Run($form)
+  $alpha.Cleanup()
+  $bmp.Dispose()
   exit 0
 } catch { exit 1 }
