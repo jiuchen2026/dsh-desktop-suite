@@ -168,6 +168,7 @@ Copy-Item "<node_modules>\dsh-desktop-suite\skills\screen-watch\SKILL.md" "$env:
 
 ## 变更记录
 
+- 0.12.7(2026-12-23):**真机修好状态条不显示**——spawn 的 detached:true(DETACHED_PROCESS)会让 powershell.exe 秒退 code=0(参数矩阵实测:三组 detached 全在 94-183ms 秒退,无 detached 组合正常跑满 -Ms),去掉 detached 保留 windowsHide(只压 console 黑窗),补 -STA;真实链路验证:f12 动作青亮→call 出口切绿→4.5s 正常淡出,互斥杀旧窗生效(旧窗 exit=null,新窗跑满)。
 - 0.12.6(2026-12-23):状态条切色判定落地——写动作执行中亮青色光带,动作完成在 call 出口切绿(成功,4.5s)或红(失败,4s);拒绝路径(consent 未给/ref 过期/参数缺失)不再亮条(青的 spawn 延迟到 call 首次真正执行,懒亮);同窗口互斥(新状态条先杀旧的,避免青绿两窗叠加);顺带修掉旧 spawn 传 -Text 的 bug(新版 param 无 Text,进程直接死,真实链路状态条早就没在工作);绿档时长按语义定 4.5s。
 - 0.12.5(2026-12-22):**阻断修复**——package.json 的 exports 缺 "." 入口,Node 规定有 exports 时 "." 未定义则整个包不可 import(ERR_PACKAGE_PATH_NOT_EXPORTED),DSH 严格校验下插件加载直接失败;0.9.0 加 ./client 时埋的雷。现 exports 补 ".": "./lib/index.js"。
 
