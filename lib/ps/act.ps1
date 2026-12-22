@@ -218,6 +218,21 @@ switch ($A.action) {
     $parts = ([string]$r) -split ([string][char]31)
     if ($parts[0] -eq 'hit') {
       $propName = [string]$parts[1]; $to = [string]$parts[2]; $ctl = [string]$parts[3]
+      if ($propName -eq '*') {
+        # win-event 通道命中:事件不带值,C# 回读了全部订阅属性现值(k=v;…),与订阅前快照对比
+        $now = @{}
+        foreach ($kv in ([string]$parts[2] -split ';')) {
+          if ($kv -match '^([^=]+)=(.*)$') { $now[$Matches[1]] = $Matches[2] }
+        }
+        $propName = ''; $to = ''
+        foreach ($k in $nameList) {
+          if ($now.ContainsKey($k) -and $now[$k] -ne $from[$k]) { $propName = $k; $to = $now[$k]; break }
+        }
+        if (-not $propName) {
+          $propName = '(事件触发,值未变)'
+          $to = (($nameList | ForEach-Object { "$_=$($now[$_])" }) -join '; ')
+        }
+      }
       $f = '(不可读)'; if ($from.ContainsKey($propName)) { $f = $from[$propName] }
       @{ ok = $true; action = 'ev'; hit = $true; prop = $propName; from = $f; to = $to; control = $ctl } | ConvertTo-Json -Compress
     } elseif ($parts[0] -eq 'stopped') {

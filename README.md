@@ -153,6 +153,7 @@ DSH 会把 `dsh-desktop-suite` 加进 profile 的依赖与 `dsh.profile.bundles`
 
 ## 变更记录
 
+- 0.12.1(2026-12-22):ev 补 win-event 双通道——UIA PropertyChanged 在退化 provider(本机)上不转发,同类机器上 ev 只能干等超时;现在 EvWait 同时挂一层 Win32 SetWinEventHook(NAMECHANGE/STATECHANGE/VALUECHANGE,按 hwnd 过滤,该通道不依赖 UIA provider 健康度),命中后回读全部订阅属性现值、与订阅前快照对比找出变化的那个。UIA 事件正常的机器走原路(精确属性+新值),退化的机器走 win-event 路(多一次回读),两端都能等来命中。**注意**:回调需要线程泵消息,等待循环改为 Sleep+PeekMessage 泵;idObj 不过滤(退化 UIA 下 EDIT 的 VALUECHANGE 带 idObj=-4,过滤会全滤掉)。全链路实测命中:from=订阅前现值,to=宿主写入的新值。
 - 0.12.0(2026-12-22):① **修发布包编码事故**——仓库(npm 包)里的 act.ps1 与 statusbar.ps1 一直是 UTF-8 无 BOM,PowerShell 5.1 在 ANSI(936) 机器上按 GBK 读必乱码、解析失败,worker 启动即死;本地一直能跑全靠运行目录里带 BOM 的旧副本,发布版实际不可用(0.11.3 起的发布都是坏的)。现仓库内含中文的 .ps1 统一写回 UTF-8 BOM(hidden.ps1 原本就有;ocr.ps1 纯 ASCII 不受影响)。② 新增 `ev` 盯属性:订阅 UIA PropertyChanged(系统推送,非轮询),盯单控件 `props`(Value / Name / ToggleState / RangeValue / IsOffscreen,按控件支持自动过滤),命中/停止标记(同 watch 机制)/超时三态返回,订阅前先读现值入 from;`timeoutSeconds` 默认 300 上限 600(ev 阻塞占住 worker,比 watch 的 3600 收紧);仅当前桌面,batch/sequence 不含 ev。**实测注记**:本机 UIA default provider 对 Win32 HWND 控件既不暴露 ValuePattern 也不转发 PropertyChanged(与 0.6.0 记录的「Button 退化成 Pane」同源),此类环境下 ev 会一直等到超时,文案已提示退回 watch(轮询,实测可用);订阅/超时/停止标记/worker 协议路径全部实测通过,测试脚本 scripts/test-ev.mjs。
 - 0.11.6(2026-12-22):插件列表显示——补 `locale/zh.json` 与 `locale/en.json`(`meta.title` / `meta.description`),DSH 面板的插件列表读 locale 的 `meta` 而非 `dsh-plugin.json` 的 `x-display`(后者从未生效,保留不删);列表从此显示中文名「桌面控制套件」与一句话描述。无代码改动。
 - 0.11.5(2026-12-22):修拦截返回值——执行位置确认与提交授权的拦截从裸字符串改为 `{ok:false, text}`;补回模式升级重问(后台→接管视为新的授权,0.11.1 简化时误删);确认选项文案改为两种场景通用。

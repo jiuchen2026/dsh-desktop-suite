@@ -351,23 +351,82 @@ namespace DS {
     }
     // 返回 "hit"+分隔符+prop+分隔符+to+分隔符+control,或 "timeout"/"stopped"。
     // 分隔符用 \x1f(单元分隔符),文本里几乎不会出现,PS 侧 -split [char]31 还原。
+    //
+    // 双路订阅:UIA PropertyChanged 在部分机器上对 Win32 控件不转发(实测本机 EDIT 文本变了
+    // 却不触发)——所以同时挂一层 Win32 SetWinEventHook(NAMECHANGE/STATECHANGE/VALUECHANGE),
+    // 该通道不依赖 UIA provider 健康度,实测同一变化能收到。win-event 命中时 prop 记 "*",
+    // to 带全部订阅属性的现值(k=v;…),PS 侧与订阅前快照对比找变了的那个。
+    delegate void WinEventDelegate(IntPtr hHook, uint eId, IntPtr hwnd, int idObject, int idChild, uint thread, uint time);
+    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+    [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+    // OUTOFCONTEXT 的 win-event 回调以 posted 消息投递到设置 hook 的线程,该线程必须泵消息;
+    // 等待循环里手动 PeekMessage+Dispatch,不赌调用方线程是不是 STA
+    [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int ptX; public int ptY; }
+    [DllImport("user32.dll")] static extern bool PeekMessage(out MSG m, IntPtr w, uint mn, uint mx, uint remove);
+    [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG m);
+    [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref MSG m);
+    static void Pump() {
+      MSG m;
+      while (PeekMessage(out m, IntPtr.Zero, 0, 0, 1)) { TranslateMessage(ref m); DispatchMessage(ref m); }
+    }
+    static WinEventDelegate _weDel;
+    static IntPtr _weHook;
+    static IntPtr _weTargetHwnd;
+    static void OnWinEvent(IntPtr h, uint eId, IntPtr hwnd, int idObj, int idChild, uint th, uint time) {
+      // 只按 hwnd 过滤,不看 idObj:本机退化 UIA 下 EDIT 的 VALUECHANGE 实测带非 0/-9 的 idObj,
+      // 过滤它会把命中全滤掉;hwnd 对上目标元素就够了
+      if (hwnd == _weTargetHwnd) {
+        lock (_evLock) { _evProp = "*"; }  // "*" = win-event 命中,主循环据此走回读分支
+        _evHit.Set();
+      }
+    }
+    // 读单个属性现值;win-event 命中后回读用(值不在事件里)
+    public static string ReadProp(AutomationElement el, string prop) {
+      try {
+        if (prop == "Name") { var v = el.Current.Name; return v ?? ""; }
+        if (prop == "IsOffscreen") return el.Current.IsOffscreen.ToString();
+        if (prop == "Value") { ValuePattern vp = el.GetCurrentPattern(ValuePattern.Pattern) as ValuePattern; if (vp != null) return vp.Current.Value; }
+        if (prop == "ToggleState") { TogglePattern tp = el.GetCurrentPattern(TogglePattern.Pattern) as TogglePattern; if (tp != null) return tp.Current.ToggleState.ToString(); }
+        if (prop == "RangeValue") { RangeValuePattern rp = el.GetCurrentPattern(RangeValuePattern.Pattern) as RangeValuePattern; if (rp != null) return rp.Current.Value.ToString(); }
+      } catch { }
+      return "(不可读)";
+    }
+    static string CtlName(AutomationElement el) { try { var n = el.Current.Name; return n ?? ""; } catch { return ""; } }
     public static string EvWait(AutomationElement el, AutomationProperty[] props, string[] names, int timeoutMs, string stopFile) {
       var w = new EvWatcher { Props = props, Names = names };
       w.Self = new AutomationPropertyChangedEventHandler(w.OnChanged);
       lock (_evLock) { _evProp = ""; _evTo = ""; _evControl = ""; }
       _evHit.Reset();
+      IntPtr elHwnd = IntPtr.Zero;
+      try { elHwnd = (IntPtr)el.Current.NativeWindowHandle; } catch { }
+      _weTargetHwnd = elHwnd;
+      _weDel = new WinEventDelegate(OnWinEvent);
+      _weHook = SetWinEventHook(0x800C, 0x800E, IntPtr.Zero, _weDel, 0, 0, 0);  // NAMECHANGE..VALUECHANGE
       Automation.AddAutomationPropertyChangedEventHandler(el, TreeScope.Element, w.Self, props);
       try {
         var sw = Stopwatch.StartNew();
         string sep = ((char)31).ToString();
         while (true) {
-          if (_evHit.WaitOne(400)) {
-            lock (_evLock) { return "hit" + sep + _evProp + sep + _evTo + sep + _evControl; }
+          // Sleep+非阻塞查,不用 WaitOne(带超时阻塞):win-event 回调靠设置线程泵消息,
+          // STA 上 Thread.Sleep 与探针脚本(Start-Sleep,实测能收到回调)行为一致
+          System.Threading.Thread.Sleep(50);
+          Pump();  // 派发 win-event 回调消息
+          if (_evHit.WaitOne(0)) {
+            lock (_evLock) {
+              if (_evProp == "*") {
+                // win-event 命中:回读全部订阅属性现值,PS 侧对比快照找变化
+                string vals = "";
+                for (int i = 0; i < names.Length; i++) vals += names[i] + "=" + ReadProp(el, names[i]) + ";";
+                return "hit" + sep + "*" + sep + vals + sep + CtlName(el);
+              }
+              return "hit" + sep + _evProp + sep + _evTo + sep + _evControl;
+            }
           }
           if (!string.IsNullOrEmpty(stopFile) && System.IO.File.Exists(stopFile)) return "stopped";
           if (sw.ElapsedMilliseconds > timeoutMs) return "timeout";
         }
       } finally {
+        if (_weHook != IntPtr.Zero) { try { UnhookWinEvent(_weHook); } catch { } _weHook = IntPtr.Zero; }
         try { Automation.RemoveAutomationPropertyChangedEventHandler(el, w.Self); } catch { }
       }
     }
