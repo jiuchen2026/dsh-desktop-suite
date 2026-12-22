@@ -108,7 +108,7 @@ public class PerPixelAlpha {
   # 呼吸分档:执行/后台=余光级微呼吸(不抢注意,抢注意靠颜色切换);完成=快闪;确认/警告=快而明显
   $breath = @{
     cyan = @{ base = 140; amp = 25; rate = 0.063 }; white = @{ base = 150; amp = 20; rate = 0.063 }
-    green = @{ base = 150; amp = 16; rate = 0.031 }
+    green = @{ base = 130; amp = 100; rate = 0.31 }
     amber = @{ base = 140; amp = 60; rate = 0.157 }; red = @{ base = 140; amp = 70; rate = 0.157 }
   }
   $bp = $breath[$Color]
