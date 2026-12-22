@@ -4,6 +4,7 @@
 param(
   [int]$Ms = 2500,
   [int]$Glow = 22,
+  [int]$GlowBottom = 42,
   [string]$Color = 'cyan',
   [int]$OwnerPid = 0
 )
@@ -79,11 +80,13 @@ public class PerPixelAlpha {
   $fade = [System.Drawing.Color]::FromArgb(0, $rgb[0], $rgb[1], $rgb[2])
   foreach ($side in 'T', 'B', 'L', 'R') {
     if ($side -eq 'T' -or $side -eq 'B') {
+      $h = $Glow
+      if ($side -eq 'B') { $h = $GlowBottom }
       $y0 = 0; $c0 = $edge; $c1 = $fade
-      if ($side -eq 'B') { $y0 = $wa.Height - $Glow; $c0 = $fade; $c1 = $edge }
-      $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush((New-Object System.Drawing.Point(0, $y0)), (New-Object System.Drawing.Point(0, ($y0 + $Glow))), $c0, $c1)
+      if ($side -eq 'B') { $y0 = $wa.Height - $h; $c0 = $fade; $c1 = $edge }
+      $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush((New-Object System.Drawing.Point(0, $y0)), (New-Object System.Drawing.Point(0, ($y0 + $h))), $c0, $c1)
       $br.GammaCorrection = $true
-      $g.FillRectangle($br, 0, $y0, $wa.Width, $Glow)
+      $g.FillRectangle($br, 0, $y0, $wa.Width, $h)
       $br.Dispose()
     } else {
       $x0 = 0; $c0 = $edge; $c1 = $fade
