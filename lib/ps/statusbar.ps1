@@ -149,12 +149,18 @@ public class PerPixelAlpha {
   $script:lampBmp = $bmp
   $script:lampPalette = $palette
   $script:lampBreath = $breath
+  $script:isOff = $false
   $tick.Add_Tick({
-    # 1) 状态文件轮询:颜色名变了才开始过渡
+    # 1) 状态文件轮询:off=熄灯(隐藏窗体,进程常驻等下次点亮);颜色名变了才开始过渡
     if ($script:stateFile -and (Test-Path -LiteralPath $script:stateFile)) {
       try {
         $c = ([IO.File]::ReadAllText($script:stateFile)).Trim()
+        if ($c -eq 'off') {
+          if (-not $script:isOff) { $script:isOff = $true; $script:pending = 'off'; $script:lampForm.Hide() }
+          return
+        }
         if ($c -and $c -ne $script:pending -and $script:lampPalette.ContainsKey($c)) {
+          if ($script:isOff) { $script:isOff = $false; $script:lampForm.Show() }
           $p = $script:lampPalette[$c]; $eb = $script:lampBreath[$c]
           $script:fromR = $script:curR; $script:fromG = $script:curG; $script:fromB = $script:curB; $script:fromA = $script:curA
           $script:fromBase = $script:curBase; $script:fromAmp = $script:curAmp; $script:fromRate = $script:curRate
@@ -167,6 +173,7 @@ public class PerPixelAlpha {
         }
       } catch {}
     }
+    if ($script:isOff) { return }
     # 2) 过渡插值:260ms ease-out,颜色/透明度/呼吸参数一起渐变
     $redraw = $false
     if ($script:transOn) {
