@@ -166,6 +166,8 @@ Copy-Item "<node_modules>\dsh-desktop-suite\skills\screen-watch\SKILL.md" "$env:
 
 ## 变更记录
 
+- 0.12.5(2026-12-22):**阻断修复**——package.json 的 exports 缺 "." 入口,Node 规定有 exports 时 "." 未定义则整个包不可 import(ERR_PACKAGE_PATH_NOT_EXPORTED),DSH 严格校验下插件加载直接失败;0.9.0 加 ./client 时埋的雷。现 exports 补 ".": "./lib/index.js"。
+
 - 0.12.4(2026-12-22):真实环境实测(GitHub 开星标页)坐实的三个修复。① **DPI awareness**——非 aware 进程的 SetCursorPos/mouse_event/GetWindowRect 坐标被系统按缩放系数虚拟化,1.5x 屏上 click 坐标点偏 1.5 倍、shot 窗口矩形也缩水;DesktopSuite.cs 新增 SetDpiAware()(SetProcessDpiAwarenessContext Per-Monitor V2,失败退 SetProcessDPIAware),act.ps1 启动即声明,worker 常驻进程一次全程有效。实测:记事本菜单项点击命中目标,shot 尺寸从虚拟化 1295x695 变物理 1946x1106。② **takeover key 统一加号语法**——takeover 分支原样 SendWait(keys),加号写法 ctrl+l 会被 SendKeys 当字面文本打出(实测地址栏打进 "ctrlLenter");现在 SendWait 前把 ctrl+l / enter / f5 / shift+tab 转成 ^l {ENTER} {F5} +{TAB},与 background 的 PostMessage 语法一致,返回加 sent 字段。③ TOOL_DESCRIPTION 写明 keys 语法与「连续多步务必 batch」(单次 takeover 动作各起独立进程,焦点不连续;batch 在常驻 worker 内连续执行)。
 - 0.12.3(2026-12-22):README 安装节补 screen-watch 技能手动拷贝说明——DSH 只扫描固定技能根(~/.dsh/skills 等),不会自动发现插件包内的 skills/ 目录,SKILL.md 随包发布但装完不出现。
 
