@@ -40,6 +40,24 @@ if (-not $nativeOk) {
 # DPI awareness(0.12.3):进程声明 Per-Monitor V2 后,SetCursorPos / mouse_event / GetWindowRect
 # 全部走物理坐标——否则 1.5x 缩放屏上点击被虚拟化偏 1.5 倍、shot 矩形也偏。worker 常驻进程一次声明全程有效。
 [void][DS.Dsk]::SetDpiAware()
+# 1.0.0:用户空闲检测(GetLastInputInfo)——礼貌让路直接问常驻 worker,不再每步起 pwsh
+if (-not ([System.Management.Automation.PSTypeName]'DSIdle').Type) {
+  $idleSrc = @'
+using System;
+using System.Runtime.InteropServices;
+public static class DSIdle {
+  [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+  [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO p);
+  public static int IdleMs() {
+    LASTINPUTINFO i = new LASTINPUTINFO();
+    i.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+    if (!GetLastInputInfo(ref i)) return int.MaxValue;
+    unchecked { uint now = (uint)Environment.TickCount; if (i.dwTime > now) return int.MaxValue; return (int)(now - i.dwTime); }
+  }
+}
+'@
+  Add-Type -TypeDefinition $idleSrc
+}
 function Out-Err([string]$msg) {
   throw $msg
 }
@@ -100,7 +118,13 @@ function Set-ClipboardText([string]$s) {
 
 # 把键盘焦点钉进内容区:窗口从最小化恢复/后台切回时,焦点默认落在菜单栏(查看(V)高亮),
 # ^v 会被菜单吃掉——找第一个 Edit/Document 控件 UIA SetFocus
-function Focus-Content([string]$substr) {
+$script:focusCache = @{}
+function Focus-Content([string]$substr, [Int64]$hwnd = 0) {
+  # 1.0.0 连续性:同一窗口(按 hwnd)只做一次 UIA 子树查找,后面直接对缓存的元素 SetFocus;
+  # 元素失效(捕获到异常)就清掉缓存重走完整查找
+  $key = "$substr|$hwnd"
+  $hit = $script:focusCache[$key]
+  if ($hit) { try { $hit.SetFocus(); Start-Sleep -Milliseconds 30; return } catch { $script:focusCache.Remove($key) } }
   $auto = [System.Windows.Automation.AutomationElement]
   $cond = New-Object System.Windows.Automation.PropertyCondition($auto::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)
   $wins = $auto::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)
@@ -111,21 +135,34 @@ function Focus-Content([string]$substr) {
     $clsC = New-Object System.Windows.Automation.PropertyCondition($auto::ClassNameProperty, 'Edit')
     $or = New-Object System.Windows.Automation.OrCondition([System.Windows.Automation.Condition[]]@($editC, $docC, $clsC))
     $el = $w.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $or)
-    if ($el) { try { $el.SetFocus() } catch { }; Start-Sleep -Milliseconds 120 }
+    if ($el) { try { $el.SetFocus(); $script:focusCache[$key] = $el } catch { }; Start-Sleep -Milliseconds 30 }
     break
   }
 }
 
 # 把窗口带到前台并验证(ALT 抖一下解前台锁;重试 3 次,失败返回 $false)——只在 takeover 模式用
 function Focus-Window([Int64]$hwnd) {
+  # 1.0.0 连续性:从固定 sleep 改成轮询 GetForegroundWindow(8ms 一探,最多等 120ms),
+  # 已经是前台就零等待;最小化恢复后也轮询而非死等 200ms
   $h = [IntPtr]$hwnd
-  if ([DS.Dsk]::IsIconic($h)) { [void][DS.Dsk]::ShowWindow($h, [DS.Dsk]::SW_RESTORE); Start-Sleep -Milliseconds 200 }
+  if ([DS.Dsk]::GetForegroundWindow() -eq $h) { return $true }
+  if ([DS.Dsk]::IsIconic($h)) {
+    [void][DS.Dsk]::ShowWindow($h, [DS.Dsk]::SW_RESTORE)
+    $t0 = [DateTime]::UtcNow
+    while ([DateTime]::UtcNow -lt $t0.AddMilliseconds(500)) {
+      if ([DS.Dsk]::GetForegroundWindow() -eq $h -and -not [DS.Dsk]::IsIconic($h)) { return $true }
+      Start-Sleep -Milliseconds 8
+    }
+  }
   foreach ($i in 1..3) {
     [DS.Dsk]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
     [void][DS.Dsk]::SetForegroundWindow($h)
     [DS.Dsk]::keybd_event(0x12, 0, [DS.Dsk]::KEYUP, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 150
-    if ([DS.Dsk]::GetForegroundWindow() -eq $h) { return $true }
+    $t0 = [DateTime]::UtcNow
+    while ([DateTime]::UtcNow -lt $t0.AddMilliseconds(120)) {
+      if ([DS.Dsk]::GetForegroundWindow() -eq $h) { return $true }
+      Start-Sleep -Milliseconds 8
+    }
   }
   return $false
 }
@@ -157,6 +194,14 @@ if ($A.mode) { $mode = ([string]$A.mode).ToLower() }
 if ($mode -ne 'background' -and $mode -ne 'takeover') { Out-Err "未知 mode「$($A.mode)」,可用 background / takeover" }
 
 switch ($A.action) {
+
+  'idle' {
+    # 用户空闲毫秒数(GetLastInputInfo,零挂钩) —— 礼貌让路在常驻 worker 里查,不再每步起 pwsh 进程
+    $ms = 0
+    try { $ms = [int][DSIdle]::IdleMs() } catch { }
+    @{ ok = $true; action = 'idle'; idleMs = $ms } | ConvertTo-Json -Compress
+    return
+  }
 
   'list_windows' {
     $list = [DS.Dsk]::ListWindows()
@@ -308,11 +353,11 @@ switch ($A.action) {
     $orig = New-Object DS.POINT
     $hasOrig = [DS.Dsk]::GetCursorPos([ref]$orig)
     [void][DS.Dsk]::SetCursorPos([int]$A.x, [int]$A.y)
-    Start-Sleep -Milliseconds 60
+    Start-Sleep -Milliseconds 20
     [DS.Dsk]::mouse_event([DS.Dsk]::LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 40
+    Start-Sleep -Milliseconds 20
     [DS.Dsk]::mouse_event([DS.Dsk]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 50
+    Start-Sleep -Milliseconds 20
     if ($hasOrig) { [void][DS.Dsk]::SetCursorPos($orig.X, $orig.Y) }
     @{ ok = $true; action = 'click'; via = 'mouse'; at = "$($A.x),$($A.y)" } | ConvertTo-Json -Compress
   }
@@ -345,11 +390,11 @@ switch ($A.action) {
     $ws = Find-WindowHwnd ([string]$A.window)
     if ($ws.Count -eq 0) { Out-Err "没找到窗口「$($A.window)」" }
     if (-not (Focus-Window $ws[0].hwnd)) { Out-Err "前台切换失败:「$($ws[0].title)」没到前台,动作已取消" }
-    Focus-Content ([string]$A.window)
+    Focus-Content ([string]$A.window) $ws[0].hwnd
     if (-not $A.clipReady) { Set-ClipboardText $textValue }
-    Start-Sleep -Milliseconds 600
+    Start-Sleep -Milliseconds 100
     [System.Windows.Forms.SendKeys]::SendWait('^v')
-    Start-Sleep -Milliseconds 200
+    Start-Sleep -Milliseconds 100
     $via = if ($A.clipReady) { 'clipboard(host)' } else { 'clipboard(ps)' }
       $chromium = $false; try { $chromium = ([System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$ws[0].hwnd).Current.ClassName -like 'Chrome_WidgetWin*') } catch { }
     @{ ok = $true; action = 'type'; window = $ws[0].title; chars = $textValue.Length; via = $via; chromium = $chromium } | ConvertTo-Json -Compress
@@ -398,7 +443,7 @@ switch ($A.action) {
     $ws = Find-WindowHwnd ([string]$A.window)
     if ($ws.Count -eq 0) { Out-Err "没找到窗口「$($A.window)」" }
     if (-not (Focus-Window $ws[0].hwnd)) { Out-Err "前台切换失败:「$($ws[0].title)」没到前台,按键已取消" }
-    Focus-Content ([string]$A.window)
+    Focus-Content ([string]$A.window) $ws[0].hwnd
     # 0.12.3:keys 统一加号语法(ctrl+l / enter / f5 / shift+tab),SendWait 前转成 SendKeys 记法(^l {ENTER} {F5} +{TAB})
     $sk = [string]$A.keys
     $parts = @($sk.Split('+') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -447,9 +492,9 @@ switch ($A.action) {
     $orig = New-Object DS.POINT
     $hasOrig = [DS.Dsk]::GetCursorPos([ref]$orig)
     [void][DS.Dsk]::SetCursorPos([int]$A.x, [int]$A.y)
-    Start-Sleep -Milliseconds 80
-    [DS.Dsk]::mouse_event([DS.Dsk]::WHEEL, 0, 0, [uint32]([int]($amount * 120)), [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 40
+    Start-Sleep -Milliseconds 30
+    [DS.Dsk]::mouse_event([DS.Dsk]::WHEEL, 0, 0, [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]($amount * 120)), 0), [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 20
     if ($hasOrig) { [void][DS.Dsk]::SetCursorPos($orig.X, $orig.Y) }
     @{ ok = $true; action = 'scroll'; via = 'wheel'; at = "$($A.x),$($A.y)"; amount = $amount } | ConvertTo-Json -Compress
   }
