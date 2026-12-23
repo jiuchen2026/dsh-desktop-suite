@@ -66,6 +66,21 @@ function Make-XY([int]$x, [int]$y) {
   return [IntPtr]([int64]((([int64]$y) -band 0xFFFF) * 65536) -bor (([int64]$x) -band 0xFFFF))
 }
 
+# 1.1.3:窗口内千分比坐标换算(relative:true 时 x,y 是窗口宽高的 0-999,999=右/下缘)。
+# 执行时实时拿窗口矩形,不依赖 tree 缓存——窗口被挪动/滚动过、换台分辨率也不点偏
+function Resolve-Relative([object]$A) {
+  if (-not $A.window) { Out-Err 'relative:true 需要 window——千分比坐标按窗口宽高换算' }
+  $ws = Find-WindowHwnd ([string]$A.window)
+  if ($ws.Count -eq 0) { Out-Err "没找到标题含「$($A.window)」的窗口,relative 千分比没法换算" }
+  $r = New-Object DS.RECT
+  if (-not [DS.Dsk]::GetWindowRect([IntPtr]$ws[0].hwnd, [ref]$r)) { Out-Err "拿不到窗口「$($ws[0].title)」的位置" }
+  $w = [int]($r.R - $r.L); $hh = [int]($r.B - $r.T)
+  if ($w -le 0 -or $hh -le 0) { Out-Err '窗口尺寸为 0,relative 千分比没法换算' }
+  $ax = [int]([Math]::Round($r.L + ($w - 1) * ([double]$A.x) / 999.0))
+  $ay = [int]([Math]::Round($r.T + ($hh - 1) * ([double]$A.y) / 999.0))
+  return @{ x = $ax; y = $ay; rel = "$([int]$A.x),$([int]$A.y)" }
+}
+
 # 在可见顶层窗口里按标题子串找 hwnd;返回数组(多个时第一个是 Z 序最高的)
 function Find-WindowHwnd([string]$substr) {
   $found = New-Object System.Collections.ArrayList
@@ -292,6 +307,13 @@ switch ($A.action) {
   }
 
   'click' {
+    # 1.1.3:relative:true → x,y 按 window 窗口内千分比(0-999)换算成屏幕绝对坐标,两模式通用
+    $relDesc = ''
+    if ($A.relative) {
+      $rp = Resolve-Relative $A
+      $relDesc = " rel=$($rp.rel)"
+      $A.x = $rp.x; $A.y = $rp.y
+    }
     if ($mode -eq 'background') {
       $used = $null; $el = $null; $h = [IntPtr]::Zero; $cx = 0; $cy = 0; $atDesc = ''
       if ($A.ref -and $A.window) {
@@ -359,7 +381,7 @@ switch ($A.action) {
     [DS.Dsk]::mouse_event([DS.Dsk]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 20
     if ($hasOrig) { [void][DS.Dsk]::SetCursorPos($orig.X, $orig.Y) }
-    @{ ok = $true; action = 'click'; via = 'mouse'; at = "$($A.x),$($A.y)" } | ConvertTo-Json -Compress
+    @{ ok = $true; action = 'click'; via = 'mouse'; at = "$($A.x),$($A.y)$relDesc" } | ConvertTo-Json -Compress
   }
 
   'type' {
@@ -585,6 +607,7 @@ switch ($A.action) {
   'sequence' {
     # 序列执行:整批动作在 worker 内循环跑完再回一次 JSON——消掉逐步的管道往返
     $steps = @($A.steps)
+    $lampFile = Join-Path $env:TEMP 'dsh-desktop-suite-lamp.txt'
     $out = @()
     $i = 0
     foreach ($s in $steps) {
@@ -596,6 +619,29 @@ switch ($A.action) {
         continue
       }
       if ($s.action -in @('sequence', 'batch', 'course', 'ev', 'watch')) { $out += @{ step = $i; action = $s.action; ok = $false; error = 'sequence 内不允许嵌套,也不含 ev/watch(阻塞占住 worker,请单独调用)' }; break }
+      # 1.1.3 礼貌让路(batch 版):takeover 步骤执行前查输入空闲——单步路径有 politeWait,
+      # 序列下沉 worker 后在这里补上:用户在动鼠标键盘就亮琥珀灯让路,停手满 10 秒继续,
+      # 55 秒等不到就标 fail 暂停序列(不是放弃任务),由调用方转 ask_user_question 重选控制方案。
+      # politeMs/politeWaitMs 是测试注入口,不传用默认值
+      $smode = 'background'; if ($s.mode) { $smode = ([string]$s.mode).ToLower() }
+      if ($smode -eq 'takeover') {
+        $polite = 10000; if ($null -ne $A.politeMs) { $polite = [Math]::Max(0, [int]$A.politeMs) }
+        $pWait = 55000; if ($null -ne $A.politeWaitMs) { $pWait = [Math]::Max(0, [int]$A.politeWaitMs) }
+        $t0 = [DateTime]::UtcNow; $lit = $false; $gave = $true
+        while ($true) {
+          $idle = [int]::MaxValue
+          try { $idle = [DSIdle]::IdleMs() } catch { }
+          if ($idle -ge $polite) { break }
+          if (-not $lit) { $lit = $true; try { [IO.File]::WriteAllText($lampFile, 'amber') } catch { } }
+          if (([DateTime]::UtcNow - $t0).TotalMilliseconds -gt $pWait) { $gave = $false; break }
+          Start-Sleep -Milliseconds 250
+        }
+        if (-not $gave) {
+          $out += @{ step = $i; action = $s.action; ok = $false; error = "第 $i 步等不到让路:用户 ${pWait}ms 内一直在操作鼠标键盘,序列在此暂停(琥珀灯保持)。请 ask_user_question 让用户重选控制方案后重试" }
+          break
+        }
+        if ($lit) { try { [IO.File]::WriteAllText($lampFile, 'cyan') } catch { } }
+      }
       # 子动作走 Invoke-Action(返回对象不写 stdout),避免污染 worker 的逐行协议
       try {
         $subOut = @(Invoke-Action $s)
