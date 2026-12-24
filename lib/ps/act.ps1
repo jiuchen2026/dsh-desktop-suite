@@ -247,7 +247,7 @@ function Get-PointHit([int]$x, [int]$y) {
 # 1.2.0 点位周边指纹(96x96 抽样 144 点的 MD5)——click verify 双校验与 wait still 用
 function Get-RegionFingerprint([int]$cx, [int]$cy) {
   try {
-    $x0 = [Math]::Max(0, $cx - 48); $y0 = [Math]::Max(0, $cy - 48)
+    $x0 = $cx - 48; $y0 = $cy - 48  # 不钳 0:副屏坐标是负的,指纹区域必须跟点击点对齐(CopyFromScreen 收虚拟屏坐标);区域超出虚拟屏的部分抓到黑,前后比对同区域仍自洽
     $bmp = New-Object System.Drawing.Bitmap 96, 96
     try {
       $g = [System.Drawing.Graphics]::FromImage($bmp)
@@ -445,12 +445,13 @@ switch ($A.action) {
       $A.x = $hit.cx; $A.y = $hit.cy
       $hitDesc = " $($hit.name)($($hit.type))"
     }
-    $verifyOn = $false; if ($A.verify) { $verifyOn = $true }
-    $before = $null; if ($verifyOn) { $before = Get-RegionFingerprint ([int]$A.x) ([int]$A.y) }
     if ($A.window) {
       $ws = Find-WindowHwnd ([string]$A.window)
       if ($ws.Count -gt 0 -and -not (Focus-Window $ws[0].hwnd)) { Out-Err "前台切换失败:「$($ws[0].title)」没到前台,点击已取消" }
     }
+    # 1.2.0 verify:before 指纹在焦点切换之后抓——切换本身会改画面,别把激活算成点击效果
+    $verifyOn = $false; if ($A.verify) { $verifyOn = $true }
+    $before = $null; if ($verifyOn) { $before = Get-RegionFingerprint ([int]$A.x) ([int]$A.y) }
     $orig = New-Object DS.POINT
     $hasOrig = [DS.Dsk]::GetCursorPos([ref]$orig)
     [void][DS.Dsk]::SetCursorPos([int]$A.x, [int]$A.y)
