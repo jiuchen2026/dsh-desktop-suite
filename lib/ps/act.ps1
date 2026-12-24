@@ -58,6 +58,30 @@ public static class DSIdle {
 '@
   Add-Type -TypeDefinition $idleSrc
 }
+# 1.2.0 输入桌面检查:锁屏 / UAC 提权确认时,当前输入桌面不是 "Default"——
+# 写动作一律拒绝,不对安全桌面乱按(设计借自 dsh-desktop-sidecar)
+if (-not ([System.Management.Automation.PSTypeName]'DSSecure').Type) {
+  $secSrc = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class DSSecure {
+  [DllImport("user32.dll", SetLastError = true)] public static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+  [DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool GetUserObjectInformation(IntPtr h, int idx, StringBuilder buf, uint size, out uint needed);
+  public static string InputDesktopName() {
+    IntPtr h = OpenInputDesktop(0, false, 0x0001);  // DESKTOP_READOBJECTS
+    if (h == IntPtr.Zero) return "";
+    try {
+      var sb = new StringBuilder(256); uint need;
+      if (!GetUserObjectInformation(h, 2, sb, 256, out need)) return "";  // UOI_NAME
+      return sb.ToString();
+    } finally { CloseDesktop(h); }
+  }
+}
+'@
+  Add-Type -TypeDefinition $secSrc
+}
 function Out-Err([string]$msg) {
   throw $msg
 }
@@ -200,6 +224,50 @@ function Get-Vk([string]$k) {
       if ($n.Length -eq 1) { return [int][char]($n.ToUpper()[0]) }
       throw "后台 key 不认识键名「$k」"
     }
+  }
+}
+
+# 1.2.0 点前问系统「这一点是谁」(设计借自 sidecar):UIA FromPoint 拿落点控件。
+# 面积 ≥ 25% 屏的大容器不算真控件,不吸附——只把落在小控件上的坐标吸到控件中心。
+function Get-PointHit([int]$x, [int]$y) {
+  try {
+    $el = [System.Windows.Automation.AutomationElement]::FromPoint((New-Object System.Windows.Point $x, $y))
+    $r = $el.Current.BoundingRectangle
+    if ($r.IsEmpty -or $r.Width -le 0 -or $r.Height -le 0) { return $null }
+    $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    $area = [double]$r.Width * $r.Height; $sArea = [double]$vs.Width * $vs.Height
+    $ty = ''; try { $ty = $el.Current.ControlType.ProgrammaticName -replace 'ControlType\.','' } catch { }
+    $nm = ''; try { $nm = [string]$el.Current.Name } catch { }
+    return @{ name = $nm; type = $ty; cx = [int]($r.X + $r.Width / 2); cy = [int]($r.Y + $r.Height / 2);
+      inRect = ($x -ge [int]$r.X -and $x -lt [int]($r.X + $r.Width) -and $y -ge [int]$r.Y -and $y -lt [int]($r.Y + $r.Height))
+      small = ($area -lt $sArea * 0.25) }
+  } catch { return $null }
+}
+
+# 1.2.0 点位周边指纹(96x96 抽样 144 点的 MD5)——click verify 双校验与 wait still 用
+function Get-RegionFingerprint([int]$cx, [int]$cy) {
+  try {
+    $x0 = [Math]::Max(0, $cx - 48); $y0 = [Math]::Max(0, $cy - 48)
+    $bmp = New-Object System.Drawing.Bitmap 96, 96
+    try {
+      $g = [System.Drawing.Graphics]::FromImage($bmp)
+      try { $g.CopyFromScreen($x0, $y0, 0, 0, $bmp.Size) } finally { $g.Dispose() }
+      $sb = New-Object System.Text.StringBuilder
+      for ($yy = 0; $yy -lt 96; $yy += 8) { for ($xx = 0; $xx -lt 96; $xx += 8) {
+        $c = $bmp.GetPixel($xx, $yy); [void]$sb.Append($c.R).Append(',').Append($c.G).Append(',').Append($c.B).Append(';') } }
+      $md5 = [System.Security.Cryptography.MD5]::Create()
+      return ([BitConverter]::ToString($md5.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($sb.ToString()))) -replace '-','')
+    } finally { $bmp.Dispose() }
+  } catch { return $null }
+}
+
+# 1.2.0 锁屏 / UAC 时拒绝写动作:当前输入桌面不是 "Default" 一律不上
+function Assert-InputDesktop([string]$forAction) {
+  $name = ''
+  try { $name = [string][DSSecure]::InputDesktopName() } catch { }
+  if ($name -cne 'Default') {
+    $seen = if ($name) { "桌面「$name」" } else { '安全桌面(拿不到输入桌面名)' }
+    Out-Err "系统当前不在交互桌面($seen)——$forAction 已拒绝,解锁或关掉 UAC 确认窗后再试"
   }
 }
 
@@ -368,6 +436,17 @@ switch ($A.action) {
 
     # takeover:真实鼠标点击;点完把指针放回原位
     if ($null -eq $A.x -or $null -eq $A.y) { Out-Err 'click 需要 x,y(屏幕坐标)' }
+    Assert-InputDesktop 'takeover click'
+    # 1.2.0:点前问系统这一点是谁——落在真控件(面积 < 25% 屏)上就吸附到控件中心再点,
+    # 命中信息随结果返回,点「大概位置」不再碰运气
+    $hitDesc = ''
+    $hit = Get-PointHit ([int]$A.x) ([int]$A.y)
+    if ($hit -and $hit.inRect -and $hit.small) {
+      $A.x = $hit.cx; $A.y = $hit.cy
+      $hitDesc = " $($hit.name)($($hit.type))"
+    }
+    $verifyOn = $false; if ($A.verify) { $verifyOn = $true }
+    $before = $null; if ($verifyOn) { $before = Get-RegionFingerprint ([int]$A.x) ([int]$A.y) }
     if ($A.window) {
       $ws = Find-WindowHwnd ([string]$A.window)
       if ($ws.Count -gt 0 -and -not (Focus-Window $ws[0].hwnd)) { Out-Err "前台切换失败:「$($ws[0].title)」没到前台,点击已取消" }
@@ -381,7 +460,26 @@ switch ($A.action) {
     [DS.Dsk]::mouse_event([DS.Dsk]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 20
     if ($hasOrig) { [void][DS.Dsk]::SetCursorPos($orig.X, $orig.Y) }
-    @{ ok = $true; action = 'click'; via = 'mouse'; at = "$($A.x),$($A.y)$relDesc" } | ConvertTo-Json -Compress
+    # 1.2.0 verify 双校验:点后 250ms 抓同点位指纹,界面没变自动补点一次,再没变就明说
+    $verified = $null
+    if ($verifyOn) {
+      Start-Sleep -Milliseconds 250
+      $after = Get-RegionFingerprint ([int]$A.x) ([int]$A.y)
+      if ($before -and $after) {
+        $verified = ($after -cne $before)
+        if (-not $verified) {
+          [void][DS.Dsk]::SetCursorPos([int]$A.x, [int]$A.y); Start-Sleep -Milliseconds 20
+          [DS.Dsk]::mouse_event([DS.Dsk]::LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+          Start-Sleep -Milliseconds 20
+          [DS.Dsk]::mouse_event([DS.Dsk]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+          Start-Sleep -Milliseconds 250
+          if ($hasOrig) { [void][DS.Dsk]::SetCursorPos($orig.X, $orig.Y) }
+          $after2 = Get-RegionFingerprint ([int]$A.x) ([int]$A.y)
+          if ($after2) { $verified = ($after2 -cne $before) }
+        }
+      }
+    }
+    @{ ok = $true; action = 'click'; via = 'mouse'; at = "$($A.x),$($A.y)$relDesc"; hit = $hitDesc; verified = $verified } | ConvertTo-Json -Compress
   }
 
   'type' {
@@ -409,6 +507,7 @@ switch ($A.action) {
 
     # takeover:剪贴板粘贴
     if (-not $A.window) { Out-Err 'type 需要 window 参数' }
+    Assert-InputDesktop 'takeover type'
     $ws = Find-WindowHwnd ([string]$A.window)
     if ($ws.Count -eq 0) { Out-Err "没找到窗口「$($A.window)」" }
     if (-not (Focus-Window $ws[0].hwnd)) { Out-Err "前台切换失败:「$($ws[0].title)」没到前台,动作已取消" }
@@ -462,6 +561,7 @@ switch ($A.action) {
     }
 
     if (-not $A.window) { Out-Err 'key 需要 window 参数' }
+    Assert-InputDesktop 'takeover key'
     $ws = Find-WindowHwnd ([string]$A.window)
     if ($ws.Count -eq 0) { Out-Err "没找到窗口「$($A.window)」" }
     if (-not (Focus-Window $ws[0].hwnd)) { Out-Err "前台切换失败:「$($ws[0].title)」没到前台,按键已取消" }
@@ -511,6 +611,7 @@ switch ($A.action) {
       return
     }
 
+    Assert-InputDesktop 'takeover scroll'
     $orig = New-Object DS.POINT
     $hasOrig = [DS.Dsk]::GetCursorPos([ref]$orig)
     [void][DS.Dsk]::SetCursorPos([int]$A.x, [int]$A.y)
@@ -610,8 +711,11 @@ switch ($A.action) {
     $lampFile = Join-Path $env:TEMP 'dsh-desktop-suite-lamp.txt'
     $out = @()
     $i = 0
+    # 1.2.0 可中止:stopFile 存在就在每步前停下(stop 动作 / 用户喊停都写这个文件)
+    $stopFile = [string]$A.stopFile
     foreach ($s in $steps) {
       $i++
+      if ($stopFile -and (Test-Path -LiteralPath $stopFile)) { $out += @{ step = $i; action = [string]$s.action; ok = $false; stopped = $true; error = '收到停止标记,本步及之后未执行' }; break }
       if (-not $s -or -not $s.action) { $out += @{ step = $i; action = ''; ok = $false; error = '空动作' }; break }
       if ($s.delayMs) {
         Start-Sleep -Milliseconds ([Math]::Max(1, [int]$s.delayMs))
@@ -656,7 +760,7 @@ switch ($A.action) {
         break
       }
     }
-    @{ ok = $true; action = 'sequence'; steps = $out } | ConvertTo-Json -Depth 5 -Compress
+    @{ ok = $true; action = 'sequence'; total = $steps.Count; steps = $out } | ConvertTo-Json -Depth 5 -Compress
   }
 
   'invoke' {
@@ -720,6 +824,54 @@ switch ($A.action) {
     $nm = ''; try { $nm = $el.Current.Name } catch { }
     $ty = ''; try { $ty = $el.Current.ControlType.ProgrammaticName -replace 'ControlType\.','' } catch { }
     @{ ok = $true; action = 'invoke'; window = [string]$A.window; name = $nm; type = $ty; via = $used; matched = $matched } | ConvertTo-Json -Compress
+  }
+
+  'wait' {
+    # 1.2.0 条件等待(设计借自 sidecar 的「把等做进工具里」):不再让调用方自己 sleep 猜
+    $what = [string]$A.waitFor
+    if (-not $what) { Out-Err 'wait 需要 waitFor:windowOpen / windowClose / text / still / idle' }
+    $timeout = 30000
+    if ($null -ne $A.timeoutMs) { $timeout = [Math]::Min(120000, [Math]::Max(250, [int]$A.timeoutMs)) }
+    $t0 = [DateTime]::UtcNow; $hit = $false; $detail = ''
+    while (-not $hit) {
+      if ($what -eq 'windowOpen') {
+        if (-not $A.window) { Out-Err 'wait waitFor=windowOpen 需要 window' }
+        if ((Find-WindowHwnd ([string]$A.window)).Count -gt 0) { $hit = $true; $detail = "窗口「$($A.window)」已出现" }
+      } elseif ($what -eq 'windowClose') {
+        if (-not $A.window) { Out-Err 'wait waitFor=windowClose 需要 window' }
+        if ((Find-WindowHwnd ([string]$A.window)).Count -eq 0) { $hit = $true; $detail = "窗口「$($A.window)」已关闭" }
+      } elseif ($what -eq 'text') {
+        if (-not $A.window -or -not $A.ref) { Out-Err 'wait waitFor=text 需要 window + ref' }
+        try {
+          $el = Get-TargetElement ([string]$A.window) ([string]$A.ref)
+          $txt = ''
+          try { $tp = $el.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern); $txt = $tp.DocumentRange.GetText(4000) } catch { }
+          if ([string]::IsNullOrEmpty($txt)) { try { $vp = $el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern); $txt = $vp.Current.Value } catch { } }
+          if ([string]::IsNullOrEmpty($txt)) { try { $txt = [string]$el.Current.Name } catch { } }
+          if (-not [string]::IsNullOrEmpty($txt) -and (-not $A.contains -or $txt.Contains([string]$A.contains))) { $hit = $true; $detail = "控件文字:$txt" }
+        } catch { }  # 元素这轮失效,下轮重找
+      } elseif ($what -eq 'still') {
+        $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
+        $cx = if ($null -ne $A.x) { [int]$A.x } else { [int]($vs.X + $vs.Width / 2) }
+        $cy = if ($null -ne $A.y) { [int]$A.y } else { [int]($vs.Y + $vs.Height / 2) }
+        $f1 = Get-RegionFingerprint $cx $cy
+        Start-Sleep -Milliseconds 400
+        $f2 = Get-RegionFingerprint $cx $cy
+        if ($f1 -and $f2 -and ($f1 -ceq $f2)) { $hit = $true; $detail = "画面已安静($cx,$cy 周边)" }
+      } elseif ($what -eq 'idle') {
+        $need = 5000; if ($null -ne $A.thresholdMs) { $need = [Math]::Max(250, [int]$A.thresholdMs) }
+        $idle = [int]::MaxValue
+        try { $idle = [DSIdle]::IdleMs() } catch { }
+        if ($idle -ge $need) { $hit = $true; $detail = "用户已空闲 $idle ms(阈值 $need)" }
+      } else {
+        Out-Err "wait 不认识 waitFor「$what」(可用 windowOpen / windowClose / text / still / idle)"
+      }
+      if ($hit) { break }
+      if (([DateTime]::UtcNow - $t0).TotalMilliseconds -gt $timeout) { break }
+      Start-Sleep -Milliseconds 250
+    }
+    @{ ok = $true; action = 'wait'; waitFor = $what; hit = $hit; waitedMs = [int]([DateTime]::UtcNow - $t0).TotalMilliseconds; detail = $detail } | ConvertTo-Json -Compress
+    return
   }
 
   default {
