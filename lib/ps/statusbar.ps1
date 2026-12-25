@@ -33,13 +33,14 @@ public class PerPixelAlpha {
   [DllImport("gdi32.dll")] public static extern bool DeleteDC(IntPtr dc);
   [DllImport("gdi32.dll")] public static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
   [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr obj);
-  [DllImport("user32.dll")] public static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr dst, ref POINT pDst, ref SIZE sz, IntPtr src, ref POINT pSrc, int key, ref BLENDFUNCTION bf, int flags);
+  [DllImport("user32.dll", SetLastError = true)] public static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr dst, ref POINT pDst, ref SIZE sz, IntPtr src, ref POINT pSrc, int key, ref BLENDFUNCTION bf, int flags);
   IntPtr memDc, hBitmap, old;
+  public bool LastOk = true;
   void Update(IntPtr hwnd, System.Drawing.Bitmap bmp, byte opacity) {
     SIZE sz = new SIZE(bmp.Width, bmp.Height);
     POINT src = new POINT(0, 0), dst = new POINT(0, 0);
     BLENDFUNCTION bf = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = opacity, AlphaFormat = 1 };
-    UpdateLayeredWindow(hwnd, IntPtr.Zero, ref dst, ref sz, memDc, ref src, 0, ref bf, 2);
+    LastOk = UpdateLayeredWindow(hwnd, IntPtr.Zero, ref dst, ref sz, memDc, ref src, 0, ref bf, 2);
   }
   public void SetBitmap(IntPtr hwnd, System.Drawing.Bitmap bmp, byte opacity) {
     if (hBitmap == IntPtr.Zero) {
@@ -151,6 +152,8 @@ public class PerPixelAlpha {
   $script:lampBreath = $breath
   $script:isOff = $false
   $tick.Add_Tick({
+    # 1.2.5 自愈一:可见状态与 isOff 脱节(Hide/Show 丢失)时拉回——治窗在但灯不亮的瞬态
+    try { if ($script:lampForm.Visible -eq $script:isOff) { if ($script:isOff) { $script:lampForm.Hide() } else { $script:lampForm.Show() } } } catch {}
     # 1) 状态文件轮询:off=熄灯(隐藏窗体,进程常驻等下次点亮);颜色名变了才开始过渡
     if ($script:stateFile -and (Test-Path -LiteralPath $script:stateFile)) {
       try {
@@ -205,6 +208,11 @@ public class PerPixelAlpha {
       $script:lampBmp = $nb
     } else {
       $script:lampAlpha.SetBitmap($script:lampForm.Handle, $script:lampBmp, [byte]$a)
+    }
+    # 1.2.5 自愈二:UpdateLayeredWindow 静默失败(窗显示但内容透明)时立即重建 memDc+bitmap 重画,失败记日志
+    if (-not $script:lampAlpha.LastOk) {
+      try { [IO.File]::AppendAllText("$env:TEMP\dsh-desktop-suite-lamp.log", "$(Get-Date -Format 'HH:mm:ss.fff') ULW fail`r`n") } catch {}
+      try { $script:lampAlpha.ReplaceBitmap($script:lampForm.Handle, $script:lampBmp, [byte]$a) } catch {}
     }
   })
   $tick.Start()

@@ -23,9 +23,10 @@ window.__ModuleLoader__.load({
     }
 
     const NavIcon = () => h('svg', { width: 18, height: 18, viewBox: '0 0 32 32' },
-      h('circle', { cx: 16, cy: 16, r: 14, fill: '#0b0e14', stroke: '#8ee7f5', 'stroke-width': 1.5 }),
-      h('ellipse', { cx: 16, cy: 13, rx: 7, ry: 4.5, fill: 'none', stroke: '#e8eef5', 'stroke-width': 1.6, transform: 'rotate(-12 16 13)' }),
-      h('path', { d: 'M13 17 C 15 21, 17 24, 19 28', fill: 'none', stroke: '#e8eef5', 'stroke-width': 1.4, 'stroke-linecap': 'round' }))
+      h('rect', { x: 3, y: 6, width: 26, height: 17, rx: 2.5, fill: 'none', stroke: '#8ee7f5', 'stroke-width': 1.8 }),
+      h('path', { d: 'M12 27h8', fill: 'none', stroke: '#8ee7f5', 'stroke-width': 1.8, 'stroke-linecap': 'round' }),
+      h('path', { d: 'M16 23v4', fill: 'none', stroke: '#8ee7f5', 'stroke-width': 1.8, 'stroke-linecap': 'round' }),
+      h('path', { d: 'M13 11l7.5 3.4-3.2 1.3-1.3 3.2z', fill: '#8ee7f5', stroke: 'none' }))
 
     const ACTIONS = [
       ['窗口与桌面', 'list_windows / list_desktops / launch / close / 隐藏桌面'],

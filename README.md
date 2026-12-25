@@ -207,6 +207,7 @@ Copy-Item "<node_modules>\dsh-desktop-suite\skills\screen-watch\SKILL.md" "$env:
 
 ## 变更记录
 
+- 1.2.5(2026-12-25):状态灯两处自愈 + 侧栏入口图标补漏。**ULW 静默失败自愈**:`UpdateLayeredWindow` 返回值此前从未检查——实测熄灯后重亮会出现「窗已 Show 但内容透明」的瞬态故障(光带不画,黑屏上以为灯没亮,直到下一次颜色切换重建 memDc 才恢复,期间持续数分钟);现在类内记录 LastOk,失败帧立即用当前 bitmap 重建 memDc 重画,失败写 `$env:TEMP\dsh-desktop-suite-lamp.log` 留证。**可见性自愈**:tick 每帧校验窗 Visible 与 isOff 是否脱节,Hide/Show 丢失 50ms 内拉回。**侧栏入口图标**:client.js NavIcon 补成 1.2.4 的线性风格(显示器+光标)——1.2.4 只改了概览页 data URL 与 assets/icon.png,侧栏「桌面控制」入口还是旧漩涡图。
 - 1.2.4(2026-12-25):概览页与插件管理器图标改为线性风格(显示器+光标,圆角描边),与侧栏其他插件图标风格统一;README 特性行的状态光带文案同步 1.2.2 语义(「空闲 30 秒熄灯」为 1.2.2 前行为);功能不变。
 - 1.2.3(2026-12-25):修两处 Web 面板图标不显示(感谢 wang123789ab 在 issue #1/#2 的完整分析)。**client.js 补 `inject: ['slots']`**——Cordis 4.x 要求先声明服务注入,否则读取 ctx.slots 抛 `cannot get property "slots" without inject`,侧栏「桌面控制」面板无法出现。**概览页图标改 data URL 内嵌**(64×64 PNG base64)——原相对路径 `assets/icon.png` 在页面地址下解析成 404。**插件管理器图标修复**:`exports` 增加 `"./icon": "./assets/icon.png"`(此前 require.resolve 被 exports 拦下,读不到顶层 icon 字段);`assets/icon.png` 512×512/369 KB 超 DSH 256 KiB 图标上限,重采样为 256×256/113 KB。概览页「状态光带」文案同步 1.2.2 语义(30 秒自动熄灯已删)。
 - 1.2.2(2026-12-25):白灯可见性 + 状态灯不再自动熄。**白灯提亮**:后台底色 white 的边缘 alpha 95→165、呼吸基线 150→165 幅度 20→30——此前后台光带淡到肉眼几乎不可见(用户实测「白灯在后台也不亮」);白色仍比青灯稍透明,后台动作看得到但不抢注意力。**取消 30 秒闲置熄灯**:删 armLampIdle 整套机制——青/白底色常亮,直到换色或 lamp(color:"off") 手动熄;琥珀/红/绿各自语义不变(琥珀等确认、红等处理、绿闪 5 秒自灭)。
