@@ -79,9 +79,9 @@ public class PerPixelAlpha {
     red = @(248, 113, 113); white = @(235, 240, 245)
   }
   if (-not $palette.ContainsKey($Color)) { $Color = 'cyan' }
-  # 呼吸分档:执行/后台=余光级微呼吸(不抢注意,抢注意靠颜色切换);完成=快闪;确认/警告=快而明显
+  # 呼吸分档:执行=余光级微呼吸(不抢注意,抢注意靠颜色切换);后台白=提亮到肉眼可辨(1.2.2:此前 95 边缘 alpha 太淡,后台白灯看不见);完成=快闪;确认/警告=快而明显
   $breath = @{
-    cyan = @{ base = 140; amp = 25; rate = 0.063 }; white = @{ base = 150; amp = 20; rate = 0.063 }
+    cyan = @{ base = 140; amp = 25; rate = 0.063 }; white = @{ base = 165; amp = 30; rate = 0.063 }
     green = @{ base = 130; amp = 100; rate = 0.31 }
     amber = @{ base = 140; amp = 60; rate = 0.157 }; red = @{ base = 140; amp = 70; rate = 0.157 }
   }
@@ -121,7 +121,7 @@ public class PerPixelAlpha {
   }
 
   $rgb = $palette[$Color]
-  $edgeA = 185; if ($Color -eq 'white') { $edgeA = 95 }  # 后台白更透明,不抢注意力
+  $edgeA = 185; if ($Color -eq 'white') { $edgeA = 165 }  # 后台白比青稍透明一点,但要肉眼可辨(1.2.2:95 太淡看不见)
   $bmp = New-LampBitmap ([int]$rgb[0]) ([int]$rgb[1]) ([int]$rgb[2]) ([int]$edgeA)
 
   # 鼠标穿透(WS_EX_TRANSPARENT) + 不激活(WS_EX_NOACTIVATE) + 分层(WS_EX_LAYERED) + 不进任务栏(WS_EX_TOOLWINDOW)
@@ -165,7 +165,7 @@ public class PerPixelAlpha {
           $script:fromR = $script:curR; $script:fromG = $script:curG; $script:fromB = $script:curB; $script:fromA = $script:curA
           $script:fromBase = $script:curBase; $script:fromAmp = $script:curAmp; $script:fromRate = $script:curRate
           $script:toR = [double]$p[0]; $script:toG = [double]$p[1]; $script:toB = [double]$p[2]
-          $script:toA = [double]185; if ($c -eq 'white') { $script:toA = [double]95 }
+          $script:toA = [double]185; if ($c -eq 'white') { $script:toA = [double]165 }
           $script:toBase = [double]$eb.base; $script:toAmp = [double]$eb.amp; $script:toRate = [double]$eb.rate
           $script:transT0 = [DateTime]::UtcNow
           $script:transOn = $true
