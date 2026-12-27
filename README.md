@@ -1,4 +1,4 @@
-# dsh-desktop-suite
+﻿# dsh-desktop-suite
 
 <img src="assets/icon.png" width="96" align="right" alt="dsh-desktop-suite 图标:奇点漩涡">
 
@@ -207,7 +207,9 @@ Copy-Item "<node_modules>\dsh-desktop-suite\skills\screen-watch\SKILL.md" "$env:
 
 ## 变更记录
 
-- 1.2.16(2026-12-27):**四处审查修复**——授权与计数按会话隔离(consent / submitConsent / 连续失败计数从模块级全局改为按会话 id 的 Map,同进程多个对话不再互相串授权、串暂停);click takeover 的 verify 去掉自动补点(只在点后 250ms 比对画面指纹并回报 verified,样式没变不再重点一次,避免重复触发有副作用的按钮);click takeover 改为先切前台窗口再 Get-PointHit 吸附(被遮挡窗口的控件不再把点击带偏);stop 动作一次写全三份停止标记(batch / watch / ev),且停止标记文件名带进程号,多个 DSH 实例互不踩。
+- 1.2.16(2026-12-27):**收尾修**——1.2.15 的「画面没变」返回对象带了 changed 属性,工具输出 schema 不收(additionalProperties:false),盯守第二次 shot 直接报 invalid output——删掉该属性,只留文字说明。onlyChanges 全链路实测通过。
+
+## - 1.2.16(2026-12-27):**四处审查修复**——授权与计数按会话隔离(consent / submitConsent / 连续失败计数从模块级全局改为按会话 id 的 Map,同进程多个对话不再互相串授权、串暂停);click takeover 的 verify 去掉自动补点(只在点后 250ms 比对画面指纹并回报 verified,样式没变不再重点一次,避免重复触发有副作用的按钮);click takeover 改为先切前台窗口再 Get-PointHit 吸附(被遮挡窗口的控件不再把点击带偏);stop 动作一次写全三份停止标记(batch / watch / ev),且停止标记文件名带进程号,多个 DSH 实例互不踩。
 
 - 1.2.15(2026-12-27):**审查后的接线修复**——把 1.2.x 新能力里传到 worker 却半路掉线的参数接通:key 加号组合改发 SendKeys 记号并带 keysIsSendKeys 标志(不再二次解析,shift+tab / ctrl+shift+a 不再丢 Shift);click 的 relative / verify 与 shot 的 onlyChanges 下沉到 worker(takeover click 文案带命中与点后校验);wait 与 batch 内 wait 把 Node 端 worker 超时放宽(此前 20 秒就被杀,等 timeoutSeconds 是空话);batch 提交拦截改为逐步骤检查全部命中步骤(submitOk 一次放行会记账每个窗口);TOOL_DESCRIPTION 去重(actionability 段重复了一行)。mock 26 项全过。
 
