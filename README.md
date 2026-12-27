@@ -1,4 +1,4 @@
-﻿# dsh-desktop-suite
+# dsh-desktop-suite
 
 <img src="assets/icon.png" width="96" align="right" alt="dsh-desktop-suite 图标:奇点漩涡">
 
@@ -206,6 +206,8 @@ Copy-Item "<node_modules>\dsh-desktop-suite\skills\screen-watch\SKILL.md" "$env:
 - `shot` 用 PrintWindow(PW_RENDERFULLCONTENT=2)直接画窗口内容,遮挡无关。
 
 ## 变更记录
+
+- 1.2.13(2026-12-27):**shot 变化检测**——shot 新增 onlyChanges 参数:截图后算 SHA256 与同窗口上一次比对,没变只回「画面没变」不 OCR 不读图,变了才返回完整结果;画面盯守循环(轮询 shot+ocr)里,页面不动时每轮省掉一次读图与 OCR。act.ps1 的 shot 输出补 hash 字段。顺带修:apply_patch 重写 act.ps1 时弄丢了 UTF-8 BOM,PowerShell 5.1 按 GBK 读中文注释导致整个脚本解析失败——补回 BOM(教训:改 ps1 文件后必须确认 BOM 还在)。
 
 - 1.2.12(2026-12-27):**窗口与 ref 元素跨调用缓存**(借鉴玖旋面板 listTabsCached 的「缓存值+活性校验+失效重建」思路)——worker 常驻进程里,窗口查找与 ref 下钻先试上次找到的 UIA 元素引用:引用活着就直接用(UIA 引用是运行时对象引用,界面改版后读到的 Name/位置自动是新值),死了(ElementNotAvailable)才剔除重找;上限 32/64 条,满了重建;tree/FindElByRef 共用窗口缓存。热态 bench(同一受控 Edge 三轮):后台点击 26-150ms 抖动 → 16ms 恒定,tree 22-28 → 15ms,invoke 25-33 → 16-19ms,shot 29-32 → 16-17ms;连续操作同一控件的盯守/翻页场景收益最大。
 

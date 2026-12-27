@@ -709,8 +709,9 @@ switch ($A.action) {
         }
       } finally { $g.Dispose() }
       $bmp.Save($targetPath, [System.Drawing.Imaging.ImageFormat]::Png)
+      $shaHex = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($targetPath))).Replace('-','')
     } finally { $bmp.Dispose() }
-    @{ ok = $true; action = 'shot'; path = $targetPath; size = "${sw}x${sh}" } | ConvertTo-Json -Compress
+    @{ ok = $true; action = 'shot'; path = $targetPath; size = "${sw}x${sh}"; hash = $shaHex } | ConvertTo-Json -Compress
   }
 
   'read' {
