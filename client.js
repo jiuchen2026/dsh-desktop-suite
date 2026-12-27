@@ -42,7 +42,7 @@ window.__ModuleLoader__.load({
       return h('div', { style: styles.wrap },
         h('h1', { style: styles.title }, h('img', { src: ICON, style: styles.icon, alt: '' }), '桌面控制套件',
           h('span', { style: styles.badge }, 'Windows')),
-        h('p', { style: styles.subtitle }, '替 AI 拿下一双稳手:控件级定位、后台出手、隐藏桌面隔离。原生 C# 热路径,零依赖,一装即用。'),
+        h('p', { style: styles.subtitle }, '让 AI 的手指够到整张桌面:控件级定位、后台出手、隐藏桌面隔离。原生 C# 热路径,零依赖,一装即用。'),
         h('div', { style: styles.card },
           h('h3', { style: styles.cardTitle }, '能力'),
           ACTIONS.map(([k, v]) => h('div', { key: k, style: styles.li }, '• ', h('b', null, k), ' — ', v))),
