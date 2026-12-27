@@ -229,6 +229,43 @@ namespace DS {
   }
 
   public static class Uia {
+    // 1.2.11:按 tree 的 ref 路径找元素——用与 Tree 完全相同的 CacheRequest 读法,
+    // 保证孩子数和 tree 输出一致(PS 侧无缓存 FindAll 在深层会少孩子,ref 必断,这是 tree 深了点不到的老毛病)。
+    public static AutomationElement FindElByRef(string substr, string refPath, out string error) {
+      error = null;
+      try {
+        AutomationElement root = AutomationElement.RootElement;
+        Condition cond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window);
+        AutomationElementCollection wins = root.FindAll(TreeScope.Children, cond);
+        AutomationElement target = null;
+        string needle = substr.ToLower();
+        foreach (AutomationElement w in wins) {
+          string wn = null;
+          try { wn = w.Current.Name; } catch { }
+          if (!string.IsNullOrEmpty(wn) && wn.ToLower().Contains(needle)) { target = w; break; }
+        }
+        if (target == null) { error = "没找到标题含「" + substr + "」的窗口"; return null; }
+        if (string.IsNullOrEmpty(refPath)) return target;
+        AutomationElement el = target;
+        var cr = new CacheRequest();
+        cr.TreeScope = TreeScope.Element | TreeScope.Children;
+        cr.Add(AutomationElement.NameProperty);
+        cr.Add(AutomationElement.ControlTypeProperty);
+        cr.Add(AutomationElement.BoundingRectangleProperty);
+        cr.TreeFilter = System.Windows.Automation.Condition.TrueCondition;
+        using (cr.Activate()) {
+          foreach (string seg in refPath.Split('.')) {
+            int idx;
+            if (!int.TryParse(seg, out idx) || idx < 1) { error = "ref「" + refPath + "」格式不对"; return null; }
+            AutomationElementCollection kids = el.FindAll(TreeScope.Children, Condition.TrueCondition);
+            if (idx > kids.Count) { error = "ref「" + refPath + "」已过期(界面变了),请重新 tree"; return null; }
+            el = kids[idx - 1];
+          }
+        }
+        return el;
+      } catch (Exception ex) { error = ex.Message; return null; }
+    }
+
     public static TreeResult Tree(string substr, int maxDepth, int maxNodes, string query) {
       TreeResult result = new TreeResult();
       result.nodes = new List<UiaNode>();

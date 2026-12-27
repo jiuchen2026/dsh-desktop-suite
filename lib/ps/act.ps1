@@ -123,22 +123,59 @@ function Find-WindowHwnd([string]$substr) {
 
 # 按 tree 的 ref 路径重新找到 UIA 元素(界面变了路径越界就报错,让调用方重新 tree)
 function Get-TargetElement([string]$substr, [string]$ref) {
-  $auto = [System.Windows.Automation.AutomationElement]
-  $cond = New-Object System.Windows.Automation.PropertyCondition($auto::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)
-  $wins = $auto::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)
-  $target = $null
-  foreach ($w in $wins) { if ($w.Current.Name -and $w.Current.Name.ToLower().Contains($substr.ToLower())) { $target = $w; break } }
-  if (-not $target) { throw "没找到标题含「$substr」的窗口" }
-  if (-not $ref) { return $target }
-  $el = $target
-  foreach ($seg in ([string]$ref).Split('.')) {
-    $idx = 0
-    if (-not [int]::TryParse($seg, [ref]$idx) -or $idx -lt 1) { throw "ref「$ref」格式不对" }
-    $kids = $el.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
-    if ($idx -gt $kids.Count) { throw "ref「$ref」已过期(界面变了),请重新 tree" }
-    $el = $kids[$idx - 1]
-  }
+  # 1.2.11:下钻改走 C# FindElByRef(与 tree 同一套缓存读法,孩子数一致,深 ref 不断——
+  # 旧 PS 侧无缓存 FindAll 在深层孩子数变少,tree 给的深 ref 必断,这是 tree 深了点不到的老毛病)
+  $err = ''
+  $el = [DS.Uia]::FindElByRef([string]$substr, [string]$ref, [ref]$err)
+  if ($err) { throw $err }
+  if (-not $el) { throw "没找到「$substr」的控件(ref「$ref」)" }
   return $el
+}
+
+# 1.2.11 actionability(借鉴 Playwright):动手前等元素出现并「停下来」
+function Test-ElementStable($el) {
+  $last = ''
+  for ($i = 0; $i -lt 2; $i++) {
+    if ($i -gt 0) { Start-Sleep -Milliseconds 120 }
+    try { $r = $el.Current.BoundingRectangle } catch { return $false }
+    if (-not $r -or $r.IsEmpty -or $r.Width -le 0 -or $r.Height -le 0) { return $false }
+    $sig = "$([int]$r.X),$([int]$r.Y),$([int]$r.Width),$([int]$r.Height)"
+    if ($i -gt 0 -and $sig -cne $last) { return $false }
+    $last = $sig
+  }
+  return $true
+}
+# Get-ElementReady:waitMs 内每 200ms 重试拿元素(ref 过期/界面没加载完时等一等);
+# ref 失败且给了 name 时按名字精确匹配重找一次(名字比索引稳,不会点错行);
+# wantStable=true 时还要位置框连续两轮不动才算拿到。返回 @{el;refound;moving} 或 $null
+function Get-ElementReady([string]$substr, [string]$ref, [string]$name, [int]$waitMs, [bool]$wantStable) {
+  $deadline = [DateTime]::Now.AddMilliseconds([Math]::Max(0, $waitMs))
+  $triedRefind = $false; $sawEl = $false
+  while ($true) {
+    $el = $null
+    try { $el = Get-TargetElement $substr $ref } catch { }
+    if ($el) {
+      if (-not $wantStable -or (Test-ElementStable $el)) { return @{ el = $el; refound = $false; moving = $false } }
+      $sawEl = $true
+    }
+    if (-not $el -and $name -and -not $triedRefind) {
+      $triedRefind = $true
+      try {
+        $auto = [System.Windows.Automation.AutomationElement]
+        $cond = New-Object System.Windows.Automation.PropertyCondition($auto::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)
+        $wins = $auto::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)
+        foreach ($w in $wins) {
+          if ($w.Current.Name -and $w.Current.Name.ToLower().Contains($substr.ToLower())) {
+            $hit = $w.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($auto::NameProperty, [string]$name)))
+            if ($hit -and (-not $wantStable -or (Test-ElementStable $hit))) { return @{ el = $hit; refound = $true; moving = $false } }
+            break
+          }
+        }
+      } catch { }
+    }
+    if ([DateTime]::Now -ge $deadline) { if ($sawEl) { return @{ el = $null; refound = $false; moving = $true } } else { return $null } }
+    Start-Sleep -Milliseconds 200
+  }
 }
 
 # 同步写 CF_UNICODETEXT 到全局剪贴板——PS5.1 的 Set-Clipboard 是 OLE 延迟渲染,
@@ -385,7 +422,12 @@ switch ($A.action) {
     if ($mode -eq 'background') {
       $used = $null; $el = $null; $h = [IntPtr]::Zero; $cx = 0; $cy = 0; $atDesc = ''
       if ($A.ref -and $A.window) {
-        try { $el = Get-TargetElement ([string]$A.window) ([string]$A.ref) } catch { Out-Err $_.Exception.Message }
+        $wms = 0; if ($null -ne $A.waitMs) { $wms = [Math]::Max(0, [int]$A.waitMs) }
+        $wst = $true; if ($A.waitStable -eq $false) { $wst = $false }
+        $gr = Get-ElementReady ([string]$A.window) ([string]$A.ref) ([string]$A.name) $wms $wst
+        if (-not $gr) { Out-Err "等了 $wms ms 没等到元素(ref 过期就用 tree 重拿,或给 name 让我按名字精确重找)" }
+        if ($gr.moving) { Out-Err '元素一直在动(动画或加载中),没敢点——稍等重试,或传 waitStable:false 关闭稳定检测' }
+        $el = $gr.el
         # 1) UIA 控件模式:不移动鼠标、不抢焦点,对按钮/菜单项/复选框最稳
         try { $p = $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern); $p.Invoke(); $used = 'uia.Invoke' } catch { }
         if (-not $used) { try { $p = $el.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern); $p.Toggle(); $used = 'uia.Toggle' } catch { } }
@@ -399,7 +441,7 @@ switch ($A.action) {
         }
         if (-not $used) { try { $p = $el.GetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern); $p.DoDefaultAction(); $used = 'uia.LegacyDefault' } catch { } }
         if ($used) {
-          @{ ok = $true; action = 'click'; via = $used; window = [string]$A.window; ref = [string]$A.ref } | ConvertTo-Json -Compress
+          @{ ok = $true; action = 'click'; via = $used; window = [string]$A.window; ref = [string]$A.ref; refound = [bool]$gr.refound } | ConvertTo-Json -Compress
           return
         }
         # 2) PostMessage:给控件或顶层窗口发 WM_LBUTTONDOWN/UP(client 坐标)
@@ -487,7 +529,12 @@ switch ($A.action) {
     $textValue = [string]$A.text
     if ($mode -eq 'background') {
       if (-not $A.window -or -not $A.ref) { Out-Err '后台 type 需要 window + ref(tree 拿到的控件编号),会把该控件内容设为 text;要像人一样敲键盘(不改原内容)请用 mode=takeover' }
-      try { $el = Get-TargetElement ([string]$A.window) ([string]$A.ref) } catch { Out-Err $_.Exception.Message }
+      $wms = 0; if ($null -ne $A.waitMs) { $wms = [Math]::Max(0, [int]$A.waitMs) }
+      $wst = $true; if ($A.waitStable -eq $false) { $wst = $false }
+      $gr = Get-ElementReady ([string]$A.window) ([string]$A.ref) ([string]$A.name) $wms $wst
+      if (-not $gr) { Out-Err "等了 $wms ms 没等到元素(ref 过期就用 tree 重拿,或给 name 让我按名字精确重找)" }
+      if ($gr.moving) { Out-Err '控件一直在动(动画或加载中),没敢写——稍等重试,或传 waitStable:false 关闭稳定检测' }
+      $el = $gr.el
       $used = $null
       try {
         $vp = $el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
@@ -502,7 +549,7 @@ switch ($A.action) {
         }
       }
       if (-not $used) { Out-Err "控件 $($A.ref) 不支持后台填字(ValuePattern/WM_SETTEXT 都不可用)——改用 mode=takeover,或该应用改走浏览器/CDP 通道" }
-      @{ ok = $true; action = 'type'; window = [string]$A.window; ref = [string]$A.ref; chars = $textValue.Length; via = $used } | ConvertTo-Json -Compress
+      @{ ok = $true; action = 'type'; window = [string]$A.window; ref = [string]$A.ref; chars = $textValue.Length; via = $used; refound = [bool]$gr.refound } | ConvertTo-Json -Compress
       return
     }
 
@@ -767,9 +814,12 @@ switch ($A.action) {
   'invoke' {
     $substr = [string]$A.window
     if (-not $substr) { Out-Err 'invoke 需要 window 参数(标题子串)' }
-    $el = $null; $matched = 0
+    $el = $null; $matched = 0; $refound = $false
     if ($A.ref) {
-      try { $el = Get-TargetElement $substr ([string]$A.ref) } catch { Out-Err $_.Exception.Message }
+      $wms = 0; if ($null -ne $A.waitMs) { $wms = [Math]::Max(0, [int]$A.waitMs) }
+      $gr = Get-ElementReady $substr ([string]$A.ref) ([string]$A.name) $wms $false
+      if (-not $gr) { Out-Err "等了 $wms ms 没等到元素(ref 过期就用 tree 重拿,或给 name 让我按名字精确重找)" }
+      $el = $gr.el; $refound = [bool]$gr.refound
     } elseif ($A.name) {
       # 按可见名找控件:精确匹配优先,退回包含匹配;nth(1 起)选第几个匹配
       try { $root = Get-TargetElement $substr '' } catch { Out-Err $_.Exception.Message }
@@ -822,9 +872,10 @@ switch ($A.action) {
       }
     }
     if (-not $used) { Out-Err '该控件不支持可自动化的调用模式(Invoke/Toggle/Select/ExpandCollapse/Legacy 全没有)——用 click 点它' }
+    if (-not ($A.waitStable -eq $false)) { if (-not (Test-ElementStable $el)) { Out-Err '控件一直在动(动画或加载中),没敢调用——稍等重试,或传 waitStable:false 关闭稳定检测' } }
     $nm = ''; try { $nm = $el.Current.Name } catch { }
     $ty = ''; try { $ty = $el.Current.ControlType.ProgrammaticName -replace 'ControlType\.','' } catch { }
-    @{ ok = $true; action = 'invoke'; window = [string]$A.window; name = $nm; type = $ty; via = $used; matched = $matched } | ConvertTo-Json -Compress
+    @{ ok = $true; action = 'invoke'; window = [string]$A.window; name = $nm; type = $ty; via = $used; matched = $matched; refound = $refound } | ConvertTo-Json -Compress
   }
 
   'wait' {

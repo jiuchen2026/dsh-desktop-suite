@@ -1,4 +1,4 @@
-# dsh-desktop-suite
+﻿# dsh-desktop-suite
 
 <img src="assets/icon.png" width="96" align="right" alt="dsh-desktop-suite 图标:奇点漩涡">
 
@@ -206,6 +206,8 @@ Copy-Item "<node_modules>\dsh-desktop-suite\skills\screen-watch\SKILL.md" "$env:
 - `shot` 用 PrintWindow(PW_RENDERFULLCONTENT=2)直接画窗口内容,遮挡无关。
 
 ## 变更记录
+
+- 1.2.11(2026-12-27):**actionability 三件套 + 修深 ref 点不到的老毛病**(借鉴 Playwright)——click/type/invoke 的后台模式支持 waitMs(元素没出现(ref 过期/界面加载中)时最长等多少毫秒,每 200ms 重试再报错)与 name 精确重找(ref 失效自动按可见名找一遍,结果带 refound 提示);waitStable 默认开,动手前确认元素位置框连续两轮不动,动画或加载中的元素报「一直在动,没敢动手」而不乱点。根因修复:ref 下钻与 tree 此前是两套读法(PS 侧无缓存 FindAll vs C# 缓存 CacheRequest),深层孩子数不一致导致 tree 给的深 ref 从第 4 段起必断;现在 Get-TargetElement 改走 C# FindElByRef(与 tree 同一套缓存读法),实测 tree 深层 ref 直接点得中。DesktopSuite.dll 重编(csc,23552 B)。
 
 - 1.2.10(2026-12-27):**面板文案改版**——侧栏「桌面控制」总览整个换新:副标题定为「让 AI 的手指够到整张桌面」,点出三件核心(控件级定位、后台出手、隐藏桌面隔离);七条能力逐条打磨,保留必要的状态说明(光带青/白闲置 3 分钟自熄、授权一次放行),删掉多余的解释括注;盯守与安全边界两段重写成人话,盯守收在「每一步都经模型确认,随时说『停』」;开源行顺手带上面板版玖旋·网页自动值守台。同日历经加解释又按反馈瘦身,最终收敛成这版。纯文案,逻辑未动。
 - 1.2.7(2026-12-27):**修 issue #3 takeover 确认死循环**——从 background 切 takeover 被拦后,模型问过用户、重试仍被拦(consent.mode 停在 background,确认结果无处落地,永远过不去)。新增 `consentOk:true` 参数:拦截消息/守则/工具描述都指明「用户确认选接管后重试带 consentOk:true」,插件接住后更新授权放行,同会话后续接管动作不再拦;对齐 submitOk 的「一次放行」语义。
