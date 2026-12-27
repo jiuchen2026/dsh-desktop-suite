@@ -207,6 +207,8 @@ Copy-Item "<node_modules>\dsh-desktop-suite\skills\screen-watch\SKILL.md" "$env:
 
 ## 变更记录
 
+- 1.2.15(2026-12-27):**审查后的接线修复**——把 1.2.x 新能力里传到 worker 却半路掉线的参数接通:key 加号组合改发 SendKeys 记号并带 keysIsSendKeys 标志(不再二次解析,shift+tab / ctrl+shift+a 不再丢 Shift);click 的 relative / verify 与 shot 的 onlyChanges 下沉到 worker(takeover click 文案带命中与点后校验);wait 与 batch 内 wait 把 Node 端 worker 超时放宽(此前 20 秒就被杀,等 timeoutSeconds 是空话);batch 提交拦截改为逐步骤检查全部命中步骤(submitOk 一次放行会记账每个窗口);TOOL_DESCRIPTION 去重(actionability 段重复了一行)。mock 26 项全过。
+
 - 1.2.14(2026-12-27):**shot 变化检测**——shot 新增 onlyChanges 参数:截图后算 SHA256 与同窗口上一次比对,没变只回「画面没变」不 OCR 不读图,变了才返回完整结果;画面盯守循环(轮询 shot+ocr)里,页面不动时每轮省掉一次读图与 OCR。实现放在 act.ps1(worker 常驻内存记每窗口哈希),act.ps1 的 shot 输出补 hash/changed 字段,index.js 只做文案收尾。顺带修:apply_patch 重写 act.ps1 时弄丢了 UTF-8 BOM,PowerShell 5.1 按 GBK 读中文注释导致整个脚本解析失败(list_windows 都起不来)——补回 BOM(教训:改 ps1 文件后必须确认 BOM 还在)。
 
 - 1.2.12(2026-12-27):**窗口与 ref 元素跨调用缓存**(借鉴玖旋面板 listTabsCached 的「缓存值+活性校验+失效重建」思路)——worker 常驻进程里,窗口查找与 ref 下钻先试上次找到的 UIA 元素引用:引用活着就直接用(UIA 引用是运行时对象引用,界面改版后读到的 Name/位置自动是新值),死了(ElementNotAvailable)才剔除重找;上限 32/64 条,满了重建;tree/FindElByRef 共用窗口缓存。热态 bench(同一受控 Edge 三轮):后台点击 26-150ms 抖动 → 16ms 恒定,tree 22-28 → 15ms,invoke 25-33 → 16-19ms,shot 29-32 → 16-17ms;连续操作同一控件的盯守/翻页场景收益最大。

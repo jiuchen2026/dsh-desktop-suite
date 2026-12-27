@@ -617,6 +617,7 @@ switch ($A.action) {
     Focus-Content ([string]$A.window) $ws[0].hwnd
     # 0.12.3:keys 统一加号语法(ctrl+l / enter / f5 / shift+tab),SendWait 前转成 SendKeys 记法(^l {ENTER} {F5} +{TAB})
     $sk = [string]$A.keys
+    if (-not $A.keysIsSendKeys) {
     $parts = @($sk.Split('+') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     $prefix = ''; $mainTk = $null
     foreach ($p in $parts) {
@@ -627,10 +628,11 @@ switch ($A.action) {
       else { $mainTk = $p }
     }
     if ($mainTk) {
-      $vkMap = @{ enter='{ENTER}'; esc='{ESC}'; escape='{ESC}'; tab='{TAB}'; backspace='{BS}'; bs='{BS}'; del='{DEL}'; delete='{DEL}'; f1='{F1}'; f2='{F2}'; f3='{F3}'; f4='{F4}'; f5='{F5}'; f6='{F6}'; f7='{F7}'; f8='{F8}'; f9='{F9}'; f10='{F10}'; f11='{F11}'; f12='{F12}'; home='{HOME}'; end='{END}'; pgup='{PGUP}'; pgdn='{PGDN}'; left='{LEFT}'; right='{RIGHT}'; up='{UP}'; down='{DOWN}' }
+      $vkMap = @{ enter='{ENTER}'; return='{ENTER}'; space=' '; esc='{ESC}'; escape='{ESC}'; tab='{TAB}'; backspace='{BS}'; bs='{BS}'; del='{DEL}'; delete='{DEL}'; f1='{F1}'; f2='{F2}'; f3='{F3}'; f4='{F4}'; f5='{F5}'; f6='{F6}'; f7='{F7}'; f8='{F8}'; f9='{F9}'; f10='{F10}'; f11='{F11}'; f12='{F12}'; home='{HOME}'; end='{END}'; pgup='{PGUP}'; pgdn='{PGDN}'; pageup='{PGUP}'; pagedown='{PGDN}'; left='{LEFT}'; right='{RIGHT}'; up='{UP}'; down='{DOWN}' }
       $tk = $vkMap[$mainTk.ToLower()]
       if (-not $tk) { $tk = $mainTk }
       $sk = $prefix + $tk
+    }
     }
     [System.Windows.Forms.SendKeys]::SendWait($sk)
       $chromium = $false; try { $chromium = ([System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$ws[0].hwnd).Current.ClassName -like 'Chrome_WidgetWin*') } catch { }
