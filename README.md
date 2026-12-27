@@ -1,4 +1,4 @@
-﻿# dsh-desktop-suite
+# dsh-desktop-suite
 
 <img src="assets/icon.png" width="96" align="right" alt="dsh-desktop-suite 图标:奇点漩涡">
 
@@ -249,3 +249,16 @@ publish.cmd -Repo 用户名/仓库名 -Dir 本地目录 [-Message 说明]
 ```
 
 凭据走 `GH_TOKEN` 环境变量或 git credential(与 git push 同源)。
+
+## npm 自动发布（Trusted Publishing）
+
+`.github/workflows/publish.yml` 接入了 npm Trusted Publishing（OIDC）：推 `v*` 标签即自动发布到 npm，不需要任何 npm token。发版流程：
+
+```
+# 改好 package.json 的版本号（或 npm version patch --no-git-tag-version）
+git add -A && git commit -m "vX.Y.Z"
+git tag vX.Y.Z
+git push origin HEAD:main --tags
+```
+
+工作流先校验标签与 package.json 版本号一致，再 `npm publish --access public`；结果看仓库 Actions。npm 包设置 → Trusted publishing 里配的 GitHub 字段要与本仓库一致（user=jiuchen2026、repo=dsh-desktop-suite、workflow filename=publish.yml），并勾选允许直接 `npm publish`；配置后 2 天内要完成第一次成功发布验证。
