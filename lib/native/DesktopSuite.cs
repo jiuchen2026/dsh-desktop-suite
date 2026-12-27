@@ -229,22 +229,58 @@ namespace DS {
   }
 
   public static class Uia {
+    // 1.2.12:窗口与 ref 元素的跨调用缓存(借鉴玖旋面板 listTabsCached 的思路——缓存值 + 活性校验,失效自动重建)。
+    // UIA 元素引用是运行时对象引用:界面改版后引用仍然活着时,读到的 Name/位置自动是新值,
+    // 所以缓存键命中且引用未死就放心用;引用死了(ElementNotAvailable)才剔除重找。
+    private static readonly System.Collections.Generic.Dictionary<string, AutomationElement> WinCache =
+      new System.Collections.Generic.Dictionary<string, AutomationElement>();
+    private static readonly System.Collections.Generic.Dictionary<string, AutomationElement> ElCache =
+      new System.Collections.Generic.Dictionary<string, AutomationElement>();
+
+    private static AutomationElement FindWindowFresh(string substr) {
+      AutomationElement root = AutomationElement.RootElement;
+      Condition cond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window);
+      AutomationElementCollection wins = root.FindAll(TreeScope.Children, cond);
+      string needle = substr.ToLower();
+      foreach (AutomationElement w in wins) {
+        string wn = null;
+        try { wn = w.Current.Name; } catch { }
+        if (!string.IsNullOrEmpty(wn) && wn.ToLower().Contains(needle)) return w;
+      }
+      return null;
+    }
+
+    private static AutomationElement GetWindowCached(string substr, out string error) {
+      error = null;
+      AutomationElement w;
+      if (WinCache.TryGetValue(substr, out w)) {
+        bool alive = false;
+        try { alive = !string.IsNullOrEmpty(w.Current.Name); } catch { }
+        if (alive) return w;
+        WinCache.Remove(substr);
+      }
+      w = FindWindowFresh(substr);
+      if (w == null) { error = "没找到标题含「" + substr + "」的窗口"; return null; }
+      if (WinCache.Count > 32) WinCache.Clear();
+      WinCache[substr] = w;
+      return w;
+    }
+
     // 1.2.11:按 tree 的 ref 路径找元素——用与 Tree 完全相同的 CacheRequest 读法,
     // 保证孩子数和 tree 输出一致(PS 侧无缓存 FindAll 在深层会少孩子,ref 必断,这是 tree 深了点不到的老毛病)。
     public static AutomationElement FindElByRef(string substr, string refPath, out string error) {
       error = null;
       try {
-        AutomationElement root = AutomationElement.RootElement;
-        Condition cond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window);
-        AutomationElementCollection wins = root.FindAll(TreeScope.Children, cond);
-        AutomationElement target = null;
-        string needle = substr.ToLower();
-        foreach (AutomationElement w in wins) {
-          string wn = null;
-          try { wn = w.Current.Name; } catch { }
-          if (!string.IsNullOrEmpty(wn) && wn.ToLower().Contains(needle)) { target = w; break; }
+        string cacheKey = substr + "|" + refPath;
+        AutomationElement cached;
+        if (ElCache.TryGetValue(cacheKey, out cached)) {
+          bool alive = false;
+          try { var cn = cached.Cached.Name; alive = true; } catch { }
+          if (alive) return cached;
+          ElCache.Remove(cacheKey);
         }
-        if (target == null) { error = "没找到标题含「" + substr + "」的窗口"; return null; }
+        AutomationElement target = GetWindowCached(substr, out error);
+        if (target == null) return null;
         if (string.IsNullOrEmpty(refPath)) return target;
         AutomationElement el = target;
         var cr = new CacheRequest();
@@ -262,6 +298,8 @@ namespace DS {
             el = kids[idx - 1];
           }
         }
+        if (ElCache.Count > 64) ElCache.Clear();
+        ElCache[cacheKey] = el;
         return el;
       } catch (Exception ex) { error = ex.Message; return null; }
     }
@@ -270,18 +308,10 @@ namespace DS {
       TreeResult result = new TreeResult();
       result.nodes = new List<UiaNode>();
       try {
-        AutomationElement root = AutomationElement.RootElement;
-        Condition cond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window);
-        AutomationElementCollection wins = root.FindAll(TreeScope.Children, cond);
-        AutomationElement target = null;
-        string needle = substr.ToLower();
-        foreach (AutomationElement w in wins) {
-          string wn = null;
-          try { wn = w.Current.Name; } catch { }
-          if (!string.IsNullOrEmpty(wn) && wn.ToLower().Contains(needle)) { target = w; break; }
-        }
+        string terr = null;
+        AutomationElement target = GetWindowCached(substr, out terr);
         if (target == null) {
-          result.error = "没找到标题含「" + substr + "」的窗口";
+          result.error = terr;
           return result;
         }
         string q = string.IsNullOrEmpty(query) ? null : query.ToLower();

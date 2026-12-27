@@ -207,6 +207,8 @@ Copy-Item "<node_modules>\dsh-desktop-suite\skills\screen-watch\SKILL.md" "$env:
 
 ## 变更记录
 
+- 1.2.12(2026-12-27):**窗口与 ref 元素跨调用缓存**(借鉴玖旋面板 listTabsCached 的「缓存值+活性校验+失效重建」思路)——worker 常驻进程里,窗口查找与 ref 下钻先试上次找到的 UIA 元素引用:引用活着就直接用(UIA 引用是运行时对象引用,界面改版后读到的 Name/位置自动是新值),死了(ElementNotAvailable)才剔除重找;上限 32/64 条,满了重建;tree/FindElByRef 共用窗口缓存。热态 bench(同一受控 Edge 三轮):后台点击 26-150ms 抖动 → 16ms 恒定,tree 22-28 → 15ms,invoke 25-33 → 16-19ms,shot 29-32 → 16-17ms;连续操作同一控件的盯守/翻页场景收益最大。
+
 - 1.2.11(2026-12-27):**actionability 三件套 + 修深 ref 点不到的老毛病**(借鉴 Playwright)——click/type/invoke 的后台模式支持 waitMs(元素没出现(ref 过期/界面加载中)时最长等多少毫秒,每 200ms 重试再报错)与 name 精确重找(ref 失效自动按可见名找一遍,结果带 refound 提示);waitStable 默认开,动手前确认元素位置框连续两轮不动,动画或加载中的元素报「一直在动,没敢动手」而不乱点。根因修复:ref 下钻与 tree 此前是两套读法(PS 侧无缓存 FindAll vs C# 缓存 CacheRequest),深层孩子数不一致导致 tree 给的深 ref 从第 4 段起必断;现在 Get-TargetElement 改走 C# FindElByRef(与 tree 同一套缓存读法),实测 tree 深层 ref 直接点得中。DesktopSuite.dll 重编(csc,23552 B)。
 
 - 1.2.10(2026-12-27):**面板文案改版**——侧栏「桌面控制」总览整个换新:副标题定为「让 AI 的手指够到整张桌面」,点出三件核心(控件级定位、后台出手、隐藏桌面隔离);七条能力逐条打磨,保留必要的状态说明(光带青/白闲置 3 分钟自熄、授权一次放行),删掉多余的解释括注;盯守与安全边界两段重写成人话,盯守收在「每一步都经模型确认,随时说『停』」;开源行顺手带上面板版玖旋·网页自动值守台。同日历经加解释又按反馈瘦身,最终收敛成这版。纯文案,逻辑未动。
