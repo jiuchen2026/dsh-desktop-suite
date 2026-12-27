@@ -299,6 +299,7 @@ function Get-RegionFingerprint([int]$cx, [int]$cy) {
 }
 
 # 1.2.0 锁屏 / UAC 时拒绝写动作:当前输入桌面不是 "Default" 一律不上
+if (-not $script:shotHashes) { $script:shotHashes = @{} }  # 1.2.13 shot 变化检测:worker 常驻内存里记每窗口上次截图哈希
 function Assert-InputDesktop([string]$forAction) {
   $name = ''
   try { $name = [string][DSSecure]::InputDesktopName() } catch { }
@@ -711,6 +712,15 @@ switch ($A.action) {
       $bmp.Save($targetPath, [System.Drawing.Imaging.ImageFormat]::Png)
       $shaHex = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($targetPath))).Replace('-','')
     } finally { $bmp.Dispose() }
+    if ($A.onlyChanges) {
+      $skey = if ($A.window) { [string]$A.window } else { '_fullscreen_' }
+      $lastHash = $script:shotHashes[$skey]
+      if ($lastHash -and $lastHash -eq $shaHex) {
+        @{ ok = $true; action = 'shot'; path = $targetPath; size = "${sw}x${sh}"; hash = $shaHex; changed = $false } | ConvertTo-Json -Compress
+        return
+      }
+      $script:shotHashes[$skey] = $shaHex
+    }
     @{ ok = $true; action = 'shot'; path = $targetPath; size = "${sw}x${sh}"; hash = $shaHex } | ConvertTo-Json -Compress
   }
 
