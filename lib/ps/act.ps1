@@ -480,17 +480,16 @@ switch ($A.action) {
     # takeover:真实鼠标点击;点完把指针放回原位
     if ($null -eq $A.x -or $null -eq $A.y) { Out-Err 'click 需要 x,y(屏幕坐标)' }
     Assert-InputDesktop 'takeover click'
-    # 1.2.0:点前问系统这一点是谁——落在真控件(面积 < 25% 屏)上就吸附到控件中心再点,
-    # 命中信息随结果返回,点「大概位置」不再碰运气
+    # 1.2.16 先切前台再吸附:窗口被遮挡时 Get-PointHit 问到的可能是遮挡窗口的控件,会把点击带偏
+    if ($A.window) {
+      $ws = Find-WindowHwnd ([string]$A.window)
+      if ($ws.Count -gt 0 -and -not (Focus-Window $ws[0].hwnd)) { Out-Err "前台切换失败:「$($ws[0].title)」没到前台,点击已取消" }
+    }
     $hitDesc = ''
     $hit = Get-PointHit ([int]$A.x) ([int]$A.y)
     if ($hit -and $hit.inRect -and $hit.small) {
       $A.x = $hit.cx; $A.y = $hit.cy
       $hitDesc = " $($hit.name)($($hit.type))"
-    }
-    if ($A.window) {
-      $ws = Find-WindowHwnd ([string]$A.window)
-      if ($ws.Count -gt 0 -and -not (Focus-Window $ws[0].hwnd)) { Out-Err "前台切换失败:「$($ws[0].title)」没到前台,点击已取消" }
     }
     # 1.2.0 verify:before 指纹在焦点切换之后抓——切换本身会改画面,别把激活算成点击效果
     $verifyOn = $false; if ($A.verify) { $verifyOn = $true }
@@ -504,24 +503,13 @@ switch ($A.action) {
     [DS.Dsk]::mouse_event([DS.Dsk]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 20
     if ($hasOrig) { [void][DS.Dsk]::SetCursorPos($orig.X, $orig.Y) }
-    # 1.2.0 verify 双校验:点后 250ms 抓同点位指纹,界面没变自动补点一次,再没变就明说
+    # 1.2.16 verify 单校验:点后 250ms 抓同点位指纹比对,只回报画面有无变化,不自动补点
+    # (自动补点在按钮延迟生效或本来无视觉变化时会把按钮点两次,有副作用风险)
     $verified = $null
     if ($verifyOn) {
       Start-Sleep -Milliseconds 250
       $after = Get-RegionFingerprint ([int]$A.x) ([int]$A.y)
-      if ($before -and $after) {
-        $verified = ($after -cne $before)
-        if (-not $verified) {
-          [void][DS.Dsk]::SetCursorPos([int]$A.x, [int]$A.y); Start-Sleep -Milliseconds 20
-          [DS.Dsk]::mouse_event([DS.Dsk]::LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
-          Start-Sleep -Milliseconds 20
-          [DS.Dsk]::mouse_event([DS.Dsk]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
-          Start-Sleep -Milliseconds 250
-          if ($hasOrig) { [void][DS.Dsk]::SetCursorPos($orig.X, $orig.Y) }
-          $after2 = Get-RegionFingerprint ([int]$A.x) ([int]$A.y)
-          if ($after2) { $verified = ($after2 -cne $before) }
-        }
-      }
+      if ($before -and $after) { $verified = ($after -cne $before) }
     }
     @{ ok = $true; action = 'click'; via = 'mouse'; at = "$($A.x),$($A.y)$relDesc"; hit = $hitDesc; verified = $verified } | ConvertTo-Json -Compress
   }
