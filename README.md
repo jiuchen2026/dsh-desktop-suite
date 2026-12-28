@@ -207,6 +207,8 @@ Copy-Item "<node_modules>\dsh-desktop-suite\skills\screen-watch\SKILL.md" "$env:
 
 ## 变更记录
 
+- 1.2.18(2026-12-28):**CI 自动发布**——接入 npm Trusted Publishing(OIDC 免 token):推 v* 标签自动跑 GitHub Actions 发布到 npm(workflow 见 .github/workflows/publish.yml),本机 npm publish 的认证限制不再阻塞发版。
+
 - 1.2.17(2026-12-27):**收尾修**——1.2.15 的「画面没变」返回对象带了 changed 属性,工具输出 schema 不收(additionalProperties:false),盯守第二次 shot 直接报 invalid output——删掉该属性,只留文字说明。onlyChanges 全链路实测通过。
 
 ## - 1.2.16(2026-12-27):**四处审查修复**——授权与计数按会话隔离(consent / submitConsent / 连续失败计数从模块级全局改为按会话 id 的 Map,同进程多个对话不再互相串授权、串暂停);click takeover 的 verify 去掉自动补点(只在点后 250ms 比对画面指纹并回报 verified,样式没变不再重点一次,避免重复触发有副作用的按钮);click takeover 改为先切前台窗口再 Get-PointHit 吸附(被遮挡窗口的控件不再把点击带偏);stop 动作一次写全三份停止标记(batch / watch / ev),且停止标记文件名带进程号,多个 DSH 实例互不踩。
