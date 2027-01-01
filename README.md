@@ -264,3 +264,10 @@ git push origin HEAD:main --tags
 ```
 
 工作流先校验标签与 package.json 版本号一致，再 `npm publish --access public`；结果看仓库 Actions。npm 包设置 → Trusted publishing 里配的 GitHub 字段要与本仓库一致（user=jiuchen2026、repo=dsh-desktop-suite、workflow filename=publish.yml），并勾选允许直接 `npm publish`；配置后 2 天内要完成第一次成功发布验证。
+
+
+## 反馈 / Feedback
+
+如果这个工具帮你省了时间，欢迎顺手点个 ⭐ —— 星标是独立开发者唯一能看到的回响。
+
+遇到 bug、想要新功能、或者想晒你用它干了什么，请开 [Issue](https://github.com/jiuchen2026/dsh-desktop-suite/issues) 或 [Discussion](https://github.com/jiuchen2026/dsh-desktop-suite/discussions)，都欢迎。
